@@ -15,6 +15,13 @@ from logbot.agent import create_agent
 from logbot.channels.dingtalk import DingTalkChannel
 from logbot.config import load_config
 from logbot.conversation import ConversationRunner
+from logbot.doctor_checks import (
+    CheckResult,
+    check_dingtalk_connectivity,
+    check_dingtalk_credentials,
+    check_local_dir,
+    check_ssh_dir,
+)
 from logbot.errors import ConfigError, SkillError
 from logbot.logsource import create_logsource
 from logbot.logsource.base import LogSource
@@ -196,7 +203,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
-    """环境自检：配置/agent/项目上下文/会话库/渠道凭据逐项检查。"""
+    """环境自检：配置/agent/项目上下文/会话库/渠道凭据与连通性/日志源可达性逐项检查。"""
     failed = False
 
     def report(name: str, passed: bool | None, detail: str = "") -> None:
@@ -258,50 +265,52 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     except Exception as e:
         report("会话库", False, str(e))
 
-    # 渠道凭据（enabled 的渠道必填项不能为空）
-    enabled_channels = []
-    checks = [
-        (
-            "dingtalk",
-            config.channels.dingtalk.enabled,
-            {
-                "client_id": config.channels.dingtalk.client_id,
-                "client_secret": config.channels.dingtalk.client_secret,
-            },
-        ),
-        (
-            "feishu",
-            config.channels.feishu.enabled,
-            {
-                "app_id": config.channels.feishu.app_id,
-                "app_secret": config.channels.feishu.app_secret,
-            },
-        ),
-        (
-            "wecom",
-            config.channels.wecom.enabled,
-            {
-                "corp_id": config.channels.wecom.corp_id,
-                "secret": config.channels.wecom.secret,
-                "token": config.channels.wecom.token,
-                "aes_key": config.channels.wecom.aes_key,
-            },
-        ),
-    ]
-    for channel_name, enabled, required in checks:
-        if not enabled:
-            continue
-        if channel_name in ("feishu", "wecom"):
-            report(f"渠道 {channel_name}", None, "已启用，适配器将在后续版本提供，run 阶段不启动")
-            continue
-        enabled_channels.append(channel_name)
-        missing = [k for k, v in required.items() if not v]
-        if missing:
-            report(f"渠道 {channel_name} 凭据", False, f"缺失 {', '.join(missing)}（检查 .env）")
-        else:
-            report(f"渠道 {channel_name} 凭据", True, "已配置")
+    # 渠道检查：凭据齐备性 + 连通性（检查之间互不阻断，单项异常不中断整体）
+    offline = getattr(args, "offline", False)
+    enabled_channels: list[str] = []
+    if config.channels.dingtalk.enabled:
+        enabled_channels.append("dingtalk")
+        try:
+            cred = check_dingtalk_credentials(config.channels.dingtalk)
+            report(cred.name, cred.passed, cred.detail)
+            if cred.passed:
+                if offline:
+                    report("渠道 dingtalk 连通性", None, "已跳过（--offline），凭据未实测")
+                else:
+                    conn = check_dingtalk_connectivity(
+                        config.channels.dingtalk.client_id,
+                        config.channels.dingtalk.client_secret,
+                    )
+                    report(conn.name, conn.passed, conn.detail)
+        except Exception as e:  # 单项检查异常不中断整体
+            report("渠道 dingtalk", False, f"检查异常: {e}")
+    for planned in ("feishu", "wecom"):
+        if getattr(config.channels, planned).enabled:
+            report(f"渠道 {planned}", None, "已启用，适配器将在后续版本提供，run 阶段不启动")
     if not enabled_channels:
         report("渠道", None, "无可用渠道启用（feishu/wecom 规划中），logbot run 将直接退出")
+
+    # 日志源可达性（逐项互不阻断；单项异常转成失败项，不中断整体）
+    if not config.logsources:
+        report("日志源", None, "未配置（纯对话模式）")
+    for source_cfg in config.logsources:
+        try:
+            if source_cfg.type == "local_dir":
+                results = check_local_dir(source_cfg)
+            elif source_cfg.type == "ssh_dir":
+                results = check_ssh_dir(source_cfg, probe_network=not offline)
+            else:
+                results = [
+                    CheckResult(
+                        f"日志源 {source_cfg.name}（{source_cfg.type}）",
+                        None,
+                        "规划中的日志源类型，跳过检查",
+                    )
+                ]
+        except Exception as e:  # 单项检查异常不中断整体
+            results = [CheckResult(f"日志源 {source_cfg.name}", False, f"检查异常: {e}")]
+        for item in results:
+            report(item.name, item.passed, item.detail)
 
     # 白名单提示
     if not config.security.allow_conversations and not config.security.allow_senders:
@@ -325,6 +334,11 @@ def main(argv: list[str] | None = None) -> int:
 
     doctor_p = sub.add_parser("doctor", help="环境自检")
     doctor_p.add_argument("-c", "--config", default="config.yaml", help="配置文件路径")
+    doctor_p.add_argument(
+        "--offline",
+        action="store_true",
+        help="跳过网络类检查（钉钉连通性/日志源网络探测），其余检查照常",
+    )
 
     args = parser.parse_args(argv)
     if args.command == "run":
