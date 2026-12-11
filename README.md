@@ -102,6 +102,11 @@ logbot run -c config.yaml
 - [日志源适配器开发](docs/logsource-dev.md) · [安全模型](docs/security.md)
 - [部署（Docker / systemd / Windows 服务）](docs/deploy.md)
 
+## Roadmap
+
+- **P2（进行中）**：取证管线落地与可服役部署 · **P3（规划）**：多渠道扩展与文档 —— 详见 [PLAN.md](PLAN.md)
+- 变更记录见 [CHANGELOG.md](CHANGELOG.md)
+
 ## FAQ
 
 <details>
