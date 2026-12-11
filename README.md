@@ -104,7 +104,7 @@ logbot run -c config.yaml
 
 ## Roadmap
 
-- **P2（进行中）**：取证管线落地与可服役部署 · **P3（规划）**：多渠道扩展与文档 —— 详见 [PLAN.md](PLAN.md)
+- **P2（进行中）**：取证管线落地与可服役部署 · **P3（规划）**：多渠道扩展与文档
 - 变更记录见 [CHANGELOG.md](CHANGELOG.md)
 
 ## FAQ
