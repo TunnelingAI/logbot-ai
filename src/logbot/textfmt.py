@@ -8,6 +8,29 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
+
+from logbot.logsource.base import LogLine
+
+
+def render_log_lines(lines: Iterable[LogLine], max_lines: int = 200) -> str:
+    """把 LogLine 序列渲染为证据文本块（markdown 围栏代码块，供 prompt 与回复复用）。
+
+    每行格式：[来源] 文件路径:行号 时间戳 行原文（行首无时间戳时省略该段）；
+    超过 max_lines 行时仅保留前 max_lines 行，并在块尾注明总行数（不静默丢弃）。
+    """
+    rows = []
+    for line in lines:
+        head = f"[{line.source}] {line.file_path}:{line.line_no}"
+        if line.timestamp:
+            head += f" {line.timestamp}"
+        rows.append(f"{head} {line.content}")
+    total = len(rows)
+    if total > max_lines:
+        rows = rows[:max_lines]
+        rows.append(f"...（共 {total} 行，超出展示上限 {max_lines} 行，已截断）")
+    body = "\n".join(rows) if rows else "（无证据行）"
+    return f"```log\n{body}\n```"
 
 
 def md_to_plain_text(md_text: str) -> str:

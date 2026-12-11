@@ -16,6 +16,8 @@ from logbot.channels.dingtalk import DingTalkChannel
 from logbot.config import load_config
 from logbot.conversation import ConversationRunner
 from logbot.errors import ConfigError, SkillError
+from logbot.logsource import create_logsource
+from logbot.logsource.base import LogSource
 from logbot.models import Config
 from logbot.session import SessionStore
 from logbot.skills import load_skills, render_skills_context
@@ -38,6 +40,17 @@ def setup_logging(level: str, file: str) -> None:
     # 底层连接心跳日志降噪
     for noisy in ("websockets", "aiohttp", "dingtalk_stream"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def _build_logsources(config: Config) -> tuple[LogSource, ...]:
+    """按配置实例化全部日志源；任一加载失败抛 ConfigError（启动即报错，不带病运行）。"""
+    sources = []
+    for cfg in config.logsources:
+        try:
+            sources.append(create_logsource(cfg))
+        except ConfigError as e:
+            raise ConfigError(f"日志源 [{cfg.name}]（type={cfg.type}）加载失败: {e}") from e
+    return tuple(sources)
 
 
 def _build_channels(config: Config, runner: ConversationRunner) -> list:
@@ -96,8 +109,17 @@ def cmd_run(args: argparse.Namespace) -> int:
     if agent.ensure_context():
         logger.info("已生成 agent 上下文入口文件: %s", agent.context_file)
 
+    try:
+        logsources = _build_logsources(config)
+    except ConfigError as e:
+        logger.error("日志源加载失败: %s", e)
+        return 1
+    if logsources:
+        names = ", ".join(s.name for s in logsources)
+        logger.info("已加载日志源 %d 个: %s", len(logsources), names)
+
     sessions = SessionStore(config.session.db)
-    runner = ConversationRunner(agent, sessions)
+    runner = ConversationRunner(agent, sessions, logsources=logsources)
 
     channels = _build_channels(config, runner)
     if not channels:
@@ -109,6 +131,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     print(f"  agent 后端:  {agent.name}")
     print(f"  项目目录:    {config.context.project_dir}")
     print(f"  会话库:      {config.session.db}")
+    source_names = ", ".join(s.name for s in logsources) if logsources else "未配置（纯对话模式）"
+    print(f"  日志源:      {source_names}")
     print(f"  已启渠道:    {', '.join(ch.name for ch in channels)}")
     print("等待群 @机器人 消息...")
     print("=" * 60)

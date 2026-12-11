@@ -1,5 +1,8 @@
-"""会话编排：agent 调用 + 会话存取 + 失败降级，与具体渠道解耦。
+"""会话编排：取证编排 + agent 调用 + 会话存取 + 失败降级，与具体渠道解耦。
 
+消息先经确定性取证编排（forensics.collect_evidence）：提取到检索标识且配置了
+日志源时逐源拉取证据——有证据则把证据块拼进 prompt 交模型归因；无证据则按
+各源 FetchResult.reason 直接回复、不调模型（无证据不下结论）。
 同一 agent 调用串行执行（asyncio.Lock）；复用会话异常时自动降级新会话重试一次。
 """
 
@@ -10,6 +13,8 @@ import logging
 import subprocess
 
 from logbot.agent.base import AgentBackend
+from logbot.forensics import build_evidence_prompt, build_no_evidence_reply, collect_evidence
+from logbot.logsource.base import LogSource
 from logbot.session import SessionStore
 
 logger = logging.getLogger(__name__)
@@ -18,9 +23,15 @@ logger = logging.getLogger(__name__)
 class ConversationRunner:
     """按 渠道+群 隔离会话，串行执行 agent 调用，异常统一转为可回复文案。"""
 
-    def __init__(self, agent: AgentBackend, sessions: SessionStore):
+    def __init__(
+        self,
+        agent: AgentBackend,
+        sessions: SessionStore,
+        logsources: tuple[LogSource, ...] = (),
+    ):
         self.agent = agent
         self.sessions = sessions
+        self.logsources = logsources  # 空元组 = 纯对话模式（消息不做取证编排）
         self._lock = asyncio.Lock()
 
     async def handle(self, channel: str, conversation_id: str, prompt: str) -> str:
@@ -34,6 +45,14 @@ class ConversationRunner:
 
     def _run_sync(self, channel: str, conversation_id: str, prompt: str) -> str:
         try:
+            # 取证编排（确定性解析+拉取，不调模型）：消息含检索标识且配置了日志源才介入
+            forensics = collect_evidence(prompt, self.logsources)
+            if forensics is not None:
+                if not forensics.has_evidence:
+                    # 无证据不下结论：逐源转述无匹配/失败原因，直接回复、不交模型臆测
+                    logger.info("取证无证据，直接回复原因: 标识=%s", forensics.identifier)
+                    return build_no_evidence_reply(forensics)
+                prompt = build_evidence_prompt(prompt, forensics)
             reused = self.sessions.get(channel, conversation_id)
             result = self.agent.invoke(prompt, reused)
             if reused and result.retryable:
