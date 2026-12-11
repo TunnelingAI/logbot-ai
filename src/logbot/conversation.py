@@ -35,12 +35,12 @@ class ConversationRunner:
     def _run_sync(self, channel: str, conversation_id: str, prompt: str) -> str:
         try:
             reused = self.sessions.get(channel, conversation_id)
-            result = self.agent.run(prompt, reused)
+            result = self.agent.invoke(prompt, reused)
             if reused and result.retryable:
                 # 复用会话响应异常（执行失败或无文本回复）：会话污染自愈
                 logger.warning("复用会话响应异常，自动降级为新会话重试")
                 self.sessions.delete(channel, conversation_id)
-                result = self.agent.run(prompt, None)
+                result = self.agent.invoke(prompt, None)
             if result.session_id:
                 self.sessions.save(channel, conversation_id, result.session_id)
             return result.text

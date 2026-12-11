@@ -40,11 +40,31 @@ class AgentBackend(abc.ABC):
     context_file: str | None = None
     context_pointer: str = ""
 
-    def __init__(self, project_dir: Path | str, timeout: int = DEFAULT_TIMEOUT):
+    def __init__(
+        self,
+        project_dir: Path | str,
+        timeout: int = DEFAULT_TIMEOUT,
+        skills_context: str = "",
+    ):
         self.project_dir = Path(project_dir)
         self.timeout = timeout
         self.executable: str = ""  # 解析后的可执行文件
         self.uses_shim: bool = False  # Windows .cmd shim（经 cmd.exe /c 调用，prompt 走 stdin）
+        self.skills_context = skills_context  # 取证手册注入段（空 = 不注入，行为与基线一致）
+
+    def build_prompt(self, prompt: str, session_id: str | None = None) -> str:
+        """组装最终发给模型的 prompt：新会话首轮前置换入取证手册段。
+
+        复用会话时手册已随首轮进入会话上下文，不重复注入；
+        无手册（skills_context 为空）时原样返回，与基线行为完全一致。
+        """
+        if not self.skills_context or session_id:
+            return prompt
+        return f"{self.skills_context}\n\n---\n\n{prompt}"
+
+    def invoke(self, prompt: str, session_id: str | None = None) -> AgentResult:
+        """统一调用入口：注入上下文后执行 run（调用方应使用 invoke 而非直接 run）。"""
+        return self.run(self.build_prompt(prompt, session_id), session_id)
 
     def ensure_context(self) -> bool:
         """确保上下文入口文件存在；缺失时生成指向 AGENTS.md 的指针文件。返回是否新建。"""

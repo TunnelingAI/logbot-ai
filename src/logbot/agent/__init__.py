@@ -36,19 +36,29 @@ __all__ = [
 ]
 
 
-def create_agent(backend: BackendConfig, project_dir: Path | str) -> AgentBackend:
-    """按配置实例化 agent 适配器；type 非法时抛 ConfigError。"""
+def create_agent(
+    backend: BackendConfig,
+    project_dir: Path | str,
+    skills_context: str = "",
+) -> AgentBackend:
+    """按配置实例化 agent 适配器；type 非法时抛 ConfigError。
+
+    skills_context 为渲染好的取证手册注入段（空 = 不注入），统一挂到基类属性上。
+    """
     if backend.type == "custom":
-        return CustomAgent(project_dir, backend.command, timeout=backend.timeout)
-    cls = _BACKENDS.get(backend.type)
-    if cls is None:
-        supported = "/".join(SUPPORTED_BACKENDS)
-        raise ConfigError(f"不支持的 backend.type: {backend.type}（可选: {supported}）")
-    kwargs = {
-        "model": backend.model,
-        "timeout": backend.timeout,
-        "executable": backend.executable,
-    }
-    if backend.type == "opencode":
-        kwargs["attach_port"] = backend.attach_port
-    return cls(project_dir, **kwargs)
+        agent: AgentBackend = CustomAgent(project_dir, backend.command, timeout=backend.timeout)
+    else:
+        cls = _BACKENDS.get(backend.type)
+        if cls is None:
+            supported = "/".join(SUPPORTED_BACKENDS)
+            raise ConfigError(f"不支持的 backend.type: {backend.type}（可选: {supported}）")
+        kwargs = {
+            "model": backend.model,
+            "timeout": backend.timeout,
+            "executable": backend.executable,
+        }
+        if backend.type == "opencode":
+            kwargs["attach_port"] = backend.attach_port
+        agent = cls(project_dir, **kwargs)
+    agent.skills_context = skills_context
+    return agent

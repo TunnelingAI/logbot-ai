@@ -26,6 +26,12 @@ context:
   #   .opencode/skills/ 下的手册 = 模型"怎么拉日志"的知识来源
   project_dir: /path/to/your-repo
 
+skills:
+  # 取证手册：加载 project_dir 下 .opencode/skills/*/SKILL.md，注入 agent 上下文
+  # 手册确立行为约束：证据来自日志源拉取结果（注明文件与行号）、模型只归因不臆测、无证据不下结论
+  enabled: true
+  dir: .opencode/skills   # 相对路径基于 context.project_dir 解析，也可用绝对路径
+
 channels:
   dingtalk:
     enabled: true

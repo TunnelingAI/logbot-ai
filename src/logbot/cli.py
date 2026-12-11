@@ -15,9 +15,10 @@ from logbot.agent import create_agent
 from logbot.channels.dingtalk import DingTalkChannel
 from logbot.config import load_config
 from logbot.conversation import ConversationRunner
-from logbot.errors import ConfigError
+from logbot.errors import ConfigError, SkillError
 from logbot.models import Config
 from logbot.session import SessionStore
+from logbot.skills import load_skills, render_skills_context
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,27 @@ def _build_channels(config: Config, runner: ConversationRunner) -> list:
     return channels
 
 
+def _load_skills_context(config: Config) -> str:
+    """按配置加载取证手册并渲染注入段；未启用返回空串（不扫描目录）。
+
+    相对 dir 基于 context.project_dir 解析（手册随目标项目仓库走）；
+    解析失败抛 SkillError，由调用方转成清晰的启动错误。
+    """
+    if not config.skills.enabled:
+        return ""
+    dir_path = Path(config.skills.dir).expanduser()
+    if not dir_path.is_absolute():
+        dir_path = config.context.project_dir / dir_path
+    skills = load_skills(dir_path)
+    if skills:
+        logger.info(
+            "已加载取证手册 %d 篇: %s", len(skills), ", ".join(s.name for s in skills)
+        )
+    else:
+        logger.warning("skills 已启用但目录下无手册: %s", dir_path)
+    return render_skills_context(skills)
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     try:
         config = load_config(args.config)
@@ -57,7 +79,15 @@ def cmd_run(args: argparse.Namespace) -> int:
     setup_logging(config.log.level, config.log.file)
 
     try:
-        agent = create_agent(config.backend, config.context.project_dir)
+        skills_context = _load_skills_context(config)
+    except SkillError as e:
+        print(f"取证手册加载失败: {e}", file=sys.stderr)
+        return 1
+
+    try:
+        agent = create_agent(
+            config.backend, config.context.project_dir, skills_context=skills_context
+        )
     except ConfigError as e:
         logger.error("agent 初始化失败: %s", e)
         return 1

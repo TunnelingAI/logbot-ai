@@ -29,6 +29,7 @@ from logbot.models import (
     LogSourceConfig,
     SecurityConfig,
     SessionConfig,
+    SkillsConfig,
     WeComConfig,
 )
 
@@ -69,6 +70,7 @@ def build_config(raw: dict, source: Path | None = None) -> Config:
         context=_parse_context(raw.get("context") or {}),
         channels=_parse_channels(raw.get("channels") or {}),
         security=_parse_security(raw.get("security") or {}),
+        skills=_parse_skills(raw.get("skills") or {}),
         session=_parse_session(raw.get("session") or {}),
         log=_parse_log(raw.get("log") or {}),
         logsources=_parse_logsources(raw.get("logsource")),
@@ -164,6 +166,11 @@ def _parse_security(data: dict) -> SecurityConfig:
         allow_senders=_str_list(data.get("allow_senders"), "security.allow_senders"),
         deny_edit=bool(data.get("deny_edit", True)),
     )
+
+
+def _parse_skills(data: dict) -> SkillsConfig:
+    dir_path = str(data.get("dir", "") or "").strip() or ".opencode/skills"
+    return SkillsConfig(enabled=bool(data.get("enabled", True)), dir=dir_path)
 
 
 def _parse_session(data: dict) -> SessionConfig:

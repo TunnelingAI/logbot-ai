@@ -67,6 +67,14 @@ class SecurityConfig:
 
 
 @dataclass(frozen=True)
+class SkillsConfig:
+    """取证手册段：加载 <dir>/*/SKILL.md 注入 agent 上下文（可选，缺省即启用）。"""
+
+    enabled: bool = True
+    dir: str = ".opencode/skills"  # 相对路径基于 context.project_dir 解析
+
+
+@dataclass(frozen=True)
 class SessionConfig:
     db: str = "sqlite:///logbot.db"  # 会话库：按 渠道+群ID 隔离多会话
 
@@ -105,6 +113,7 @@ class Config:
     context: ContextConfig = field(default_factory=ContextConfig)
     channels: ChannelsConfig = field(default_factory=ChannelsConfig)
     security: SecurityConfig = field(default_factory=SecurityConfig)
+    skills: SkillsConfig = field(default_factory=SkillsConfig)  # 取证手册（P2-2 起注入上下文）
     session: SessionConfig = field(default_factory=SessionConfig)
     log: LogConfig = field(default_factory=LogConfig)
     logsources: tuple[LogSourceConfig, ...] = ()  # 日志源列表（P2-1 起提供同步拉取）
