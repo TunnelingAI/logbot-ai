@@ -12,6 +12,10 @@ SUPPORTED_BACKENDS = ("opencode", "claude", "codex", "gemini", "custom")
 SUPPORTED_LOGSOURCE_TYPES = ("local_dir", "ssh_dir")
 PLANNED_LOGSOURCE_TYPES = ("http", "oss_object")
 
+# logging 段默认轮转参数：单文件 10MB、保留 5 份
+DEFAULT_LOG_MAX_BYTES = 10 * 1024 * 1024
+DEFAULT_LOG_BACKUP_COUNT = 5
+
 
 @dataclass(frozen=True)
 class BackendConfig:
@@ -86,6 +90,21 @@ class LogConfig:
 
 
 @dataclass(frozen=True)
+class LoggingConfig:
+    """文件日志段（logging，可选）：整段未配置时不启用文件日志，保持 stdout 现状。
+
+    file 相对路径基于 context.project_dir 解析；启用后 file/level/max_bytes/
+    backup_count 缺省即取下方默认值。
+    """
+
+    enabled: bool = False  # 仅当 yaml 出现 logging 段时置 True
+    file: str = "logs/logbot.log"
+    level: str = "INFO"
+    max_bytes: int = DEFAULT_LOG_MAX_BYTES
+    backup_count: int = DEFAULT_LOG_BACKUP_COUNT
+
+
+@dataclass(frozen=True)
 class LogSourceConfig:
     """单个日志源配置（logsource 列表项）；凭据经 ${VAR} 从 .env 注入。"""
 
@@ -116,5 +135,6 @@ class Config:
     skills: SkillsConfig = field(default_factory=SkillsConfig)  # 取证手册（P2-2 起注入上下文）
     session: SessionConfig = field(default_factory=SessionConfig)
     log: LogConfig = field(default_factory=LogConfig)
+    logging: LoggingConfig = field(default_factory=LoggingConfig)  # 文件日志轮转（P2-4 起可选）
     logsources: tuple[LogSourceConfig, ...] = ()  # 日志源列表（P2-1 起提供同步拉取）
     path: Path | None = None  # 配置文件来源路径（doctor 提示用）

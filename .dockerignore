@@ -1,0 +1,26 @@
+# docker build 上下文排除清单（P2-4 部署形态）
+# 注意：Docker 只读取构建上下文根目录（仓库根）的 .dockerignore，
+# 构建产物只需 pyproject.toml + README.md + src/（hatchling 打包所需）
+.git
+.gitignore
+.github
+.venv
+.backup
+.opencode
+.ruff_cache
+.pytest_cache
+.vscode
+.idea
+tests
+__pycache__
+*.py[cod]
+*.egg-info
+logbot.db
+*.db-journal
+config.yaml
+.env
+.env.*
+PLAN.md
+CHANGELOG.md
+CONTRIBUTING.md
+LICENSE

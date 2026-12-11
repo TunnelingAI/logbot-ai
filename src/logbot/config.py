@@ -16,6 +16,8 @@ from dotenv import load_dotenv
 
 from logbot.errors import ConfigError
 from logbot.models import (
+    DEFAULT_LOG_BACKUP_COUNT,
+    DEFAULT_LOG_MAX_BYTES,
     PLANNED_LOGSOURCE_TYPES,
     SUPPORTED_BACKENDS,
     SUPPORTED_LOGSOURCE_TYPES,
@@ -26,6 +28,7 @@ from logbot.models import (
     DingTalkConfig,
     FeishuConfig,
     LogConfig,
+    LoggingConfig,
     LogSourceConfig,
     SecurityConfig,
     SessionConfig,
@@ -73,6 +76,7 @@ def build_config(raw: dict, source: Path | None = None) -> Config:
         skills=_parse_skills(raw.get("skills") or {}),
         session=_parse_session(raw.get("session") or {}),
         log=_parse_log(raw.get("log") or {}),
+        logging=_parse_logging(raw.get("logging")),
         logsources=_parse_logsources(raw.get("logsource")),
         path=source,
     )
@@ -183,6 +187,35 @@ def _parse_log(data: dict) -> LogConfig:
     if level not in ("DEBUG", "INFO", "WARNING", "ERROR"):
         raise ConfigError(f"log.level 取值非法: {level}（可选 DEBUG/INFO/WARNING/ERROR）")
     return LogConfig(level=level, file=str(data.get("file", "") or ""))
+
+
+def _parse_logging(data: dict | None) -> LoggingConfig:
+    """logging 段（可选）：整段未配置 = 不启用文件日志（保持 stdout 现状）。
+
+    段存在时各项取默认值：file=logs/logbot.log（显式置空串可只用控制台）、
+    level=INFO、max_bytes=10MB、backup_count=5。
+    """
+    if data is None:
+        return LoggingConfig()
+    level = str(data.get("level", "INFO") or "INFO").strip().upper()
+    if level not in ("DEBUG", "INFO", "WARNING", "ERROR"):
+        raise ConfigError(f"logging.level 取值非法: {level}（可选 DEBUG/INFO/WARNING/ERROR）")
+    try:
+        max_bytes = int(data.get("max_bytes", DEFAULT_LOG_MAX_BYTES))
+        backup_count = int(data.get("backup_count", DEFAULT_LOG_BACKUP_COUNT))
+    except (TypeError, ValueError) as e:
+        raise ConfigError(f"logging.max_bytes / backup_count 必须是整数: {e}") from e
+    if max_bytes <= 0:
+        raise ConfigError("logging.max_bytes 必须大于 0")
+    if backup_count < 0:
+        raise ConfigError("logging.backup_count 不能为负数")
+    return LoggingConfig(
+        enabled=True,
+        file=str(data.get("file", "logs/logbot.log") or "").strip(),
+        level=level,
+        max_bytes=max_bytes,
+        backup_count=backup_count,
+    )
 
 
 def _parse_logsources(value: Any) -> tuple[LogSourceConfig, ...]:

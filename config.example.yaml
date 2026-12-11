@@ -60,8 +60,18 @@ session:
   db: sqlite:///logbot.db   # 会话库：按 渠道+群ID 隔离多会话
 
 log:
+  # 旧版日志段：仅控制台级别；落盘与轮转建议改用下方 logging 段（file 字段兼容保留）
   level: info        # debug | info | warning | error
-  # file: logbot.log # 落盘路径（单文件 5MB 轮转 ×3），留空则仅输出控制台
+  # file: logbot.log # 兼容保留：落盘路径（单文件 5MB 轮转 ×3），建议改用 logging 段
+
+logging:
+  # 文件日志轮转（P2-4）：存在本段即启用落盘；整段删除/不配置 = 仅 stdout
+  # （容器/systemd 部署时由 docker logs / journald 接管控制台日志）
+  # file 相对路径基于 context.project_dir 解析；容器部署建议写 /app/data/logs/logbot.log
+  file: logs/logbot.log    # 置空字符串 "" 可只用控制台
+  level: INFO              # DEBUG | INFO | WARNING | ERROR（同时作用于控制台级别）
+  max_bytes: 10485760      # 单文件上限 10MB，超限滚动为 .1/.2/...
+  backup_count: 5          # 保留轮转份数
 
 logsource:
   # 日志源列表：可配置多个，模型按提问要素选择拉取哪些

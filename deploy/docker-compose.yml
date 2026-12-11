@@ -1,0 +1,37 @@
+# logbot-ai 容器编排模板（P2-4 部署形态）
+# 用法：
+#   1) cp config.example.yaml deploy/config.yaml 并按需修改；容器内建议把数据落到 /app/data：
+#        session.db: sqlite:////app/data/logbot.db
+#        logging.file: /app/data/logs/logbot.log
+#   2) 凭据写入 deploy/.env（可选项；config.yaml 内以 ${VAR} 引用）
+#   3) docker compose -f deploy/docker-compose.yml up -d --build
+#   4) docker compose -f deploy/docker-compose.yml logs -f
+services:
+  logbot:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: logbot-ai:latest
+    container_name: logbot
+    restart: unless-stopped
+    # 时区默认东八区（镜像内已设 TZ=Asia/Shanghai，可按需覆盖）
+    environment:
+      TZ: Asia/Shanghai
+    volumes:
+      # 配置只读挂载；.env 由 load_config 按「配置文件同目录」自动加载，故挂到 /app/.env
+      - ./config.yaml:/app/config.yaml:ro
+      # - ./.env:/app/.env:ro
+      # 会话库与轮转日志的落盘目录（对应 VOLUME /app/data）
+      - ./data:/app/data
+    healthcheck:
+      # 取舍说明：logbot doctor 支持 -c 参数，退出码语义为 0=全部通过、1=存在失败项，
+      # 但模板镜像未内置 agent 后端 CLI（opencode/claude/codex 等，按 backend.type 装在
+      # 镜像外），doctor 会因「agent 可执行文件」检查失败而恒为 unhealthy；
+      # 且渠道凭据缺失也会导致 doctor 失败。故退化为最小存活检查（import 探活 +
+      # restart 策略兜底）。若你的镜像已内置 agent CLI 且凭据齐全，建议换成：
+      #   test: ["CMD", "logbot", "doctor", "-c", "/app/config.yaml"]
+      test: ["CMD", "python", "-c", "import logbot"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s

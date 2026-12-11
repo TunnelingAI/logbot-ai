@@ -18,28 +18,76 @@ from logbot.conversation import ConversationRunner
 from logbot.errors import ConfigError, SkillError
 from logbot.logsource import create_logsource
 from logbot.logsource.base import LogSource
-from logbot.models import Config
+from logbot.models import DEFAULT_LOG_BACKUP_COUNT, DEFAULT_LOG_MAX_BYTES, Config
 from logbot.session import SessionStore
 from logbot.skills import load_skills, render_skills_context
 
 logger = logging.getLogger(__name__)
 
+# 旧 log 段（向后兼容）的轮转参数：单文件 5MB、保留 3 份
+_LEGACY_MAX_BYTES = 5 * 1024 * 1024
+_LEGACY_BACKUP_COUNT = 3
 
-def setup_logging(level: str, file: str) -> None:
-    """日志初始化：控制台 + 可选落盘（单文件 5MB，保留 3 个轮转）。"""
+
+def setup_logging(
+    level: str,
+    file: str = "",
+    *,
+    project_dir: Path | None = None,
+    max_bytes: int = DEFAULT_LOG_MAX_BYTES,
+    backup_count: int = DEFAULT_LOG_BACKUP_COUNT,
+) -> None:
+    """日志初始化：始终输出控制台；file 非空时额外落盘并按大小轮转。
+
+    相对路径基于 project_dir 解析；文件初始化失败（目录不可写等）时
+    降级为仅控制台并告警，不影响进程启动。
+    """
     handlers: list[logging.Handler] = [logging.StreamHandler(sys.stdout)]
+    degraded = ""
     if file:
-        handlers.append(
-            RotatingFileHandler(file, maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8")
-        )
+        file_path = Path(file).expanduser()
+        if not file_path.is_absolute() and project_dir is not None:
+            file_path = project_dir / file_path
+        try:
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            handlers.append(
+                RotatingFileHandler(
+                    file_path, maxBytes=max_bytes, backupCount=backup_count, encoding="utf-8"
+                )
+            )
+        except OSError as e:
+            # 目录不可写/磁盘满等：降级为仅控制台，服务照常启动
+            degraded = f"日志文件 {file_path} 初始化失败，降级为仅控制台输出: {e}"
     logging.basicConfig(
         level=getattr(logging, level.upper(), logging.INFO),
-        format="%(asctime)s %(levelname)s %(message)s",
+        format="%(asctime)s %(levelname)s [%(module)s] %(message)s",
         handlers=handlers,
     )
+    if degraded:
+        logger.warning(degraded)
     # 底层连接心跳日志降噪
     for noisy in ("websockets", "aiohttp", "dingtalk_stream"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def setup_logging_from_config(config: Config) -> None:
+    """按配置初始化日志：logging 段优先；整段未配置时回退旧 log 段（兼容原轮转参数）。"""
+    if config.logging.enabled:
+        setup_logging(
+            config.logging.level,
+            config.logging.file,
+            project_dir=config.context.project_dir,
+            max_bytes=config.logging.max_bytes,
+            backup_count=config.logging.backup_count,
+        )
+    else:
+        setup_logging(
+            config.log.level,
+            config.log.file,
+            project_dir=config.context.project_dir,
+            max_bytes=_LEGACY_MAX_BYTES,
+            backup_count=_LEGACY_BACKUP_COUNT,
+        )
 
 
 def _build_logsources(config: Config) -> tuple[LogSource, ...]:
@@ -89,7 +137,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"配置错误: {e}", file=sys.stderr)
         return 1
 
-    setup_logging(config.log.level, config.log.file)
+    setup_logging_from_config(config)
 
     try:
         skills_context = _load_skills_context(config)
@@ -165,6 +213,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     except ConfigError as e:
         report("配置文件", False, str(e))
         return 1
+
+    # doctor 同样接入文件日志轮转（容器 healthcheck 走 doctor 时可留痕排查）
+    setup_logging_from_config(config)
 
     try:
         agent = create_agent(config.backend, config.context.project_dir)

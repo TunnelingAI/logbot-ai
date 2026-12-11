@@ -1,0 +1,45 @@
+# /etc/systemd/system/logbot.service —— logbot-ai 常驻部署单元模板（P2-4 部署形态）
+#
+# 部署步骤（假设项目安装在 /opt/logbot-ai，配置在 /etc/logbot）：
+#   1) 上传项目到 /opt/logbot-ai，创建运行用户：
+#        useradd -r -s /usr/sbin/nologin logbot
+#   2) 创建虚拟环境并安装（非 editable）：
+#        cd /opt/logbot-ai && python3 -m venv .venv && .venv/bin/pip install .
+#        chown -R logbot:logbot /opt/logbot-ai
+#   3) 准备配置与凭据（config.yaml 同目录 .env 会被自动加载）：
+#        mkdir -p /etc/logbot && cp config.example.yaml /etc/logbot/config.yaml
+#        cp .env.example /etc/logbot/.env   # 写入渠道凭据 ${VAR}
+#   4) 安装并启动：
+#        cp deploy/logbot.service /etc/systemd/system/logbot.service
+#        systemctl daemon-reload && systemctl enable --now logbot
+#   5) 验证与查看：
+#        /opt/logbot-ai/.venv/bin/logbot doctor -c /etc/logbot/config.yaml
+#        systemctl status logbot && journalctl -u logbot -f
+#   6) 文件日志轮转由 config.yaml 的 logging 段接管；其相对路径基于
+#      context.project_dir 解析，服务器部署建议直接配置绝对路径
+#      （如 /var/log/logbot/logbot.log）。
+# 注意：运行用户 / 安装路径与模板不同时，同步修改 User/Group/WorkingDirectory/ExecStart。
+
+[Unit]
+Description=logbot-ai 群机器人 AI 日志取证助手
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=logbot
+Group=logbot
+WorkingDirectory=/opt/logbot-ai
+ExecStart=/opt/logbot-ai/.venv/bin/logbot run -c /etc/logbot/config.yaml
+# run 的退出循环监听 KeyboardInterrupt（SIGINT）；systemd 默认发 SIGTERM，
+# 这里改为 SIGINT 以触发优雅退出（输出停止原因后再结束进程）
+KillSignal=SIGINT
+Restart=always
+RestartSec=5
+# 控制台日志进 journald；落盘轮转由 config.yaml 的 logging 段负责
+StandardOutput=journal
+StandardError=journal
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
