@@ -16,7 +16,9 @@ from dotenv import load_dotenv
 
 from logbot.errors import ConfigError
 from logbot.models import (
+    PLANNED_LOGSOURCE_TYPES,
     SUPPORTED_BACKENDS,
+    SUPPORTED_LOGSOURCE_TYPES,
     BackendConfig,
     ChannelsConfig,
     Config,
@@ -24,6 +26,7 @@ from logbot.models import (
     DingTalkConfig,
     FeishuConfig,
     LogConfig,
+    LogSourceConfig,
     SecurityConfig,
     SessionConfig,
     WeComConfig,
@@ -68,7 +71,7 @@ def build_config(raw: dict, source: Path | None = None) -> Config:
         security=_parse_security(raw.get("security") or {}),
         session=_parse_session(raw.get("session") or {}),
         log=_parse_log(raw.get("log") or {}),
-        logsources=tuple(d for d in (raw.get("logsource") or []) if isinstance(d, dict)),
+        logsources=_parse_logsources(raw.get("logsource")),
         path=source,
     )
 
@@ -173,3 +176,61 @@ def _parse_log(data: dict) -> LogConfig:
     if level not in ("DEBUG", "INFO", "WARNING", "ERROR"):
         raise ConfigError(f"log.level 取值非法: {level}（可选 DEBUG/INFO/WARNING/ERROR）")
     return LogConfig(level=level, file=str(data.get("file", "") or ""))
+
+
+def _parse_logsources(value: Any) -> tuple[LogSourceConfig, ...]:
+    """logsource 列表；逐项校验类型与必填字段。"""
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise ConfigError("logsource 必须是列表（每项一个日志源）")
+    return tuple(_parse_logsource(item, i) for i, item in enumerate(value))
+
+
+def _parse_logsource(data: dict, index: int) -> LogSourceConfig:
+    prefix = f"logsource[{index}]"
+    stype = str(data.get("type", "") or "").strip()
+    if not stype:
+        raise ConfigError(f"{prefix}.type 未配置（可选: {'/'.join(SUPPORTED_LOGSOURCE_TYPES)}）")
+    if stype not in SUPPORTED_LOGSOURCE_TYPES:
+        planned = "（规划中，后续版本提供）" if stype in PLANNED_LOGSOURCE_TYPES else ""
+        raise ConfigError(
+            f"不支持的 {prefix}.type: {stype}{planned}"
+            f"（当前可选: {'/'.join(SUPPORTED_LOGSOURCE_TYPES)}）"
+        )
+    try:
+        port = int(data.get("port", 22))
+        timeout = int(data.get("timeout", 30))
+    except (TypeError, ValueError) as e:
+        raise ConfigError(f"{prefix}.port / timeout 必须是整数: {e}") from e
+    if not 0 < port <= 65535:
+        raise ConfigError(f"{prefix}.port 取值非法: {port}（应为 1-65535）")
+    if timeout <= 0:
+        raise ConfigError(f"{prefix}.timeout 必须大于 0")
+    fetch_mode = str(data.get("fetch_mode", "sync") or "sync").strip().lower()
+    if fetch_mode not in ("sync", "async"):
+        raise ConfigError(f"{prefix}.fetch_mode 取值非法: {fetch_mode}（可选 sync/async）")
+    cfg = LogSourceConfig(
+        name=str(data.get("name", "") or "").strip() or stype,
+        type=stype,
+        path=str(data.get("path", "") or "").strip(),
+        path_template=str(data.get("path_template", "") or "").strip(),
+        pattern=str(data.get("pattern", "") or "").strip(),
+        encoding=str(data.get("encoding", "") or "").strip() or "utf-8",
+        host=str(data.get("host", "") or "").strip(),
+        port=port,
+        username=str(data.get("username", "") or "").strip(),
+        password=str(data.get("password", "") or ""),
+        key_file=str(data.get("key_file", "") or "").strip(),
+        remote_dir=str(data.get("remote_dir", "") or "").strip(),
+        timeout=timeout,
+        fetch_mode=fetch_mode,
+    )
+    if stype == "local_dir" and not cfg.path and not cfg.path_template:
+        raise ConfigError(f"{prefix}（local_dir）必须配置 path 或 path_template")
+    if stype == "ssh_dir":
+        if not cfg.host or not cfg.username:
+            raise ConfigError(f"{prefix}（ssh_dir）必须配置 host 与 username")
+        if not cfg.remote_dir and not cfg.path_template:
+            raise ConfigError(f"{prefix}（ssh_dir）必须配置 remote_dir 或 path_template")
+    return cfg

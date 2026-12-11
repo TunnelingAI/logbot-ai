@@ -43,6 +43,8 @@ logsource:
   - name: api-server
     type: ssh_dir
     host: ${{SSH_HOST}}
+    username: root
+    remote_dir: /opt/app/logs
 """,
     )
     cfg = load_config(path)
@@ -57,7 +59,9 @@ logsource:
     assert cfg.session.db == "sqlite:///sess.db"
     assert cfg.log.level == "DEBUG"
     assert cfg.log.file == "logs/bot.log"
-    assert cfg.logsources[0]["host"] == "10.0.0.1"
+    assert cfg.logsources[0].name == "api-server"
+    assert cfg.logsources[0].host == "10.0.0.1"
+    assert cfg.logsources[0].port == 22
     assert cfg.path == path
 
 

@@ -8,6 +8,10 @@ from pathlib import Path
 # 支持的 agent 后端类型（custom = 命令模板接入任意无头 CLI）
 SUPPORTED_BACKENDS = ("opencode", "claude", "codex", "gemini", "custom")
 
+# 支持的日志源类型（http / oss_object 规划中，后续版本提供）
+SUPPORTED_LOGSOURCE_TYPES = ("local_dir", "ssh_dir")
+PLANNED_LOGSOURCE_TYPES = ("http", "oss_object")
+
 
 @dataclass(frozen=True)
 class BackendConfig:
@@ -74,6 +78,28 @@ class LogConfig:
 
 
 @dataclass(frozen=True)
+class LogSourceConfig:
+    """单个日志源配置（logsource 列表项）；凭据经 ${VAR} 从 .env 注入。"""
+
+    name: str = ""  # 来源名（证据行展示）；缺省用 type
+    type: str = ""  # local_dir | ssh_dir（http / oss_object 后续版本提供）
+    # —— local_dir ——
+    path: str = ""  # 本地日志根目录（递归扫描）
+    path_template: str = ""  # 标识 → 路径模板（{identifier} 占位，可含通配符）
+    pattern: str = ""  # 文件名匹配（path 模式默认 *；ssh 远端默认 *）
+    encoding: str = "utf-8"  # 日志文件编码
+    # —— ssh_dir ——
+    host: str = ""
+    port: int = 22
+    username: str = ""
+    password: str = ""  # 命令行 SSH 不使用，保留给后续 paramiko
+    key_file: str = ""  # 私钥路径（命令行 SSH 走密钥认证）
+    remote_dir: str = ""  # 远端日志目录
+    timeout: int = 30  # 单次拉取超时（秒）
+    fetch_mode: str = "sync"  # sync | async（async 为设备 OSS 回传预留）
+
+
+@dataclass(frozen=True)
 class Config:
     backend: BackendConfig = field(default_factory=BackendConfig)
     context: ContextConfig = field(default_factory=ContextConfig)
@@ -81,5 +107,5 @@ class Config:
     security: SecurityConfig = field(default_factory=SecurityConfig)
     session: SessionConfig = field(default_factory=SessionConfig)
     log: LogConfig = field(default_factory=LogConfig)
-    logsources: tuple[dict, ...] = ()  # 日志源原始配置（拉取能力后续版本提供）
+    logsources: tuple[LogSourceConfig, ...] = ()  # 日志源列表（P2-1 起提供同步拉取）
     path: Path | None = None  # 配置文件来源路径（doctor 提示用）
