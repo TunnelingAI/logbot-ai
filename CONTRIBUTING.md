@@ -1,6 +1,6 @@
 # 贡献指南
 
-感谢关注 logbot！
+感谢关注 logbot-ai！
 
 ## 如何参与
 
@@ -11,8 +11,8 @@
 ## 本地开发
 
 ```bash
-git clone https://github.com/yourorg/logbot
-cd logbot
+git clone https://github.com/yourorg/logbot-ai
+cd logbot-ai
 pip install -e ".[dev]"
 pytest -q          # 运行测试
 ruff check .       # 代码风格检查

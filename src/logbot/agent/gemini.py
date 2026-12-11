@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 _CONTEXT_POINTER = """@AGENTS.md
 
-本文件由 logbot 自动生成：Gemini CLI 以 GEMINI.md 作为项目上下文入口，
+本文件由 logbot-ai 自动生成：Gemini CLI 以 GEMINI.md 作为项目上下文入口，
 角色与铁律请以 AGENTS.md 为准（已通过 @ 导入）。
 """
 

@@ -1,4 +1,4 @@
-# logbot
+# logbot-ai
 
 **群机器人形态的 AI 日志取证助手。**
 在钉钉 / 飞书 / 企业微信群里 @机器人，说清「定位标识 + 时间窗 + 现象」
@@ -7,7 +7,7 @@
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11+-green.svg)](pyproject.toml)
-[![CI](https://github.com/yourorg/logbot/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
+[![CI](https://github.com/yourorg/logbot-ai/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
 
 ## 解决什么问题
 
@@ -17,10 +17,10 @@
 - 同一个问题，不同的人反复拉同一批日志
 - 缺乏统一出口，经验不沉淀
 
-**logbot 把取证变成群里的一句话：**
+**logbot-ai 把取证变成群里的一句话：**
 
-> @logbot SN123456 今天 14:30-14:50 任务失败，帮忙查服务端和设备日志
-> @logbot traceId a1b2c3d4 这个请求在哪一步失败的
+> @logbot-ai SN123456 今天 14:30-14:50 任务失败，帮忙查服务端和设备日志
+> @logbot-ai traceId a1b2c3d4 这个请求在哪一步失败的
 
 几分钟后群里收到：
 

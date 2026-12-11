@@ -1,4 +1,4 @@
-# logbot
+# logbot-ai
 
 **An AI log-triage assistant that lives in your group chat.**
 Mention the bot in DingTalk / Feishu (Lark) / WeCom, state "lookup key + time window + symptom"
@@ -7,7 +7,7 @@ and it fetches logs from multiple sources, cross-references them, and replies wi
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11+-green.svg)](pyproject.toml)
-[![CI](https://github.com/yourorg/logbot/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
+[![CI](https://github.com/yourorg/logbot-ai/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
 
 ## The problem it solves
 
@@ -17,10 +17,10 @@ The most time-consuming part of troubleshooting is not analysis — it's **evide
 - Different people pull the same logs for the same issue, again and again
 - No shared output channel, so hard-won experience never accumulates
 
-**logbot turns evidence gathering into one message:**
+**logbot-ai turns evidence gathering into one message:**
 
-> @logbot SN123456 today 14:30-14:50 task failed, check server and device logs
-> @logbot traceId a1b2c3d4 which step did this request fail at
+> @logbot-ai SN123456 today 14:30-14:50 task failed, check server and device logs
+> @logbot-ai traceId a1b2c3d4 which step did this request fail at
 
 A few minutes later, the group receives:
 

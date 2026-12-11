@@ -17,3 +17,7 @@
 - 项目骨架：包结构、CLI 占位入口、CI（ruff + pytest）
 - 配置模板（config.example.yaml / .env.example）
 - README 中英文版（含群内协同价值说明）
+
+### Changed
+
+- 项目定名 logbot-ai（仓库名 / PyPI 发行名统一）；Python 包名与 CLI 命令保持 `logbot`（标识符不能含连字符）

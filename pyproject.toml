@@ -9,7 +9,7 @@ description = "ChatOps 形态的 AI 日志取证助手：在钉钉/飞书/企业
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
-authors = [{ name = "logbot contributors" }]
+authors = [{ name = "logbot-ai contributors" }]
 keywords = ["chatops", "llm-agent", "log-analysis", "observability", "dingtalk", "feishu", "wecom"]
 classifiers = [
     "Development Status :: 3 - Alpha",

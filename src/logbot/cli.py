@@ -75,7 +75,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         return 1
 
     print("=" * 60)
-    print("logbot 已启动")
+    print("logbot-ai 已启动")
     print(f"  agent 后端:  {agent.name}")
     print(f"  项目目录:    {config.context.project_dir}")
     print(f"  会话库:      {config.session.db}")
@@ -89,7 +89,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     try:
         asyncio.run(_run_all())
     except KeyboardInterrupt:
-        logger.info("收到退出信号，logbot 已停止")
+        logger.info("收到退出信号，logbot-ai 已停止")
     return 0
 
 
