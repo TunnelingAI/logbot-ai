@@ -1,0 +1,234 @@
+"""logbot 命令行入口：run 启动机器人，doctor 环境自检。"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import shutil
+import sys
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+from logbot import __version__
+from logbot.agent import create_agent
+from logbot.channels.dingtalk import DingTalkChannel
+from logbot.config import load_config
+from logbot.conversation import ConversationRunner
+from logbot.errors import ConfigError
+from logbot.models import Config
+from logbot.session import SessionStore
+
+logger = logging.getLogger(__name__)
+
+
+def setup_logging(level: str, file: str) -> None:
+    """日志初始化：控制台 + 可选落盘（单文件 5MB，保留 3 个轮转）。"""
+    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stdout)]
+    if file:
+        handlers.append(
+            RotatingFileHandler(file, maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8")
+        )
+    logging.basicConfig(
+        level=getattr(logging, level.upper(), logging.INFO),
+        format="%(asctime)s %(levelname)s %(message)s",
+        handlers=handlers,
+    )
+    # 底层连接心跳日志降噪
+    for noisy in ("websockets", "aiohttp", "dingtalk_stream"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def _build_channels(config: Config, runner: ConversationRunner) -> list:
+    """按启用状态实例化渠道；飞书/企微将在后续版本提供。"""
+    channels = []
+    if config.channels.dingtalk.enabled:
+        channels.append(DingTalkChannel(config.channels.dingtalk, runner, config.security))
+    return channels
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    try:
+        config = load_config(args.config)
+    except ConfigError as e:
+        print(f"配置错误: {e}", file=sys.stderr)
+        return 1
+
+    setup_logging(config.log.level, config.log.file)
+
+    try:
+        agent = create_agent(config.backend, config.context.project_dir)
+    except ConfigError as e:
+        logger.error("agent 初始化失败: %s", e)
+        return 1
+
+    # 生成 agent 对应的上下文入口文件（如 CLAUDE.md/GEMINI.md → AGENTS.md 指针）
+    if agent.ensure_context():
+        logger.info("已生成 agent 上下文入口文件: %s", agent.context_file)
+
+    sessions = SessionStore(config.session.db)
+    runner = ConversationRunner(agent, sessions)
+
+    channels = _build_channels(config, runner)
+    if not channels:
+        logger.error("未启用任何渠道（channels.*.enabled 均为 false），退出")
+        return 1
+
+    print("=" * 60)
+    print("logbot 已启动")
+    print(f"  agent 后端:  {agent.name}")
+    print(f"  项目目录:    {config.context.project_dir}")
+    print(f"  会话库:      {config.session.db}")
+    print(f"  已启渠道:    {', '.join(ch.name for ch in channels)}")
+    print("等待群 @机器人 消息...")
+    print("=" * 60)
+
+    async def _run_all() -> None:
+        await asyncio.gather(*(channel.start() for channel in channels))
+
+    try:
+        asyncio.run(_run_all())
+    except KeyboardInterrupt:
+        logger.info("收到退出信号，logbot 已停止")
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    """环境自检：配置/agent/项目上下文/会话库/渠道凭据逐项检查。"""
+    failed = False
+
+    def report(name: str, passed: bool | None, detail: str = "") -> None:
+        nonlocal failed
+        # passed=None 表示仅提示，不影响退出码
+        mark = "✔" if passed else ("!" if passed is None else "✘")
+        if passed is False:
+            failed = True
+        print(f"{mark} {name}" + (f": {detail}" if detail else ""))
+
+    try:
+        config = load_config(args.config)
+        report("配置文件", True, str(args.config))
+    except ConfigError as e:
+        report("配置文件", False, str(e))
+        return 1
+
+    try:
+        agent = create_agent(config.backend, config.context.project_dir)
+        report("backend.type", True, config.backend.type)
+    except ConfigError as e:
+        report("backend.type", False, str(e))
+        return 1
+
+    # agent 可执行文件（custom 检查命令模板首项）
+    exe = getattr(agent, "executable", "")
+    if exe:
+        found = shutil.which(exe) or (exe if Path(exe).is_file() else None)
+        shim_note = "（.cmd shim，经 cmd.exe 调用）" if getattr(agent, "uses_shim", False) else ""
+        detail = found or f"未找到 {exe}，请安装或配置 backend.executable"
+        report("agent 可执行文件", bool(found), detail + shim_note)
+
+    # 项目目录与上下文文件
+    project_dir = config.context.project_dir
+    report("项目目录", project_dir.is_dir(), str(project_dir))
+    if project_dir.is_dir():
+        agents_md = project_dir / "AGENTS.md"
+        report(
+            "AGENTS.md（角色与铁律）",
+            True if agents_md.is_file() else None,
+            str(agents_md) if agents_md.is_file() else "缺失：agent 将缺少角色约束，建议补充",
+        )
+        context_file = getattr(agent, "context_file", None)
+        if context_file:
+            target = project_dir / context_file
+            report(
+                f"agent 上下文入口（{context_file}）",
+                True if target.is_file() else None,
+                str(target) if target.is_file() else "缺失：logbot run 首次启动时自动生成",
+            )
+
+    # 会话库可写
+    try:
+        SessionStore(config.session.db)
+        report("会话库", True, config.session.db)
+    except Exception as e:
+        report("会话库", False, str(e))
+
+    # 渠道凭据（enabled 的渠道必填项不能为空）
+    enabled_channels = []
+    checks = [
+        (
+            "dingtalk",
+            config.channels.dingtalk.enabled,
+            {
+                "client_id": config.channels.dingtalk.client_id,
+                "client_secret": config.channels.dingtalk.client_secret,
+            },
+        ),
+        (
+            "feishu",
+            config.channels.feishu.enabled,
+            {
+                "app_id": config.channels.feishu.app_id,
+                "app_secret": config.channels.feishu.app_secret,
+            },
+        ),
+        (
+            "wecom",
+            config.channels.wecom.enabled,
+            {
+                "corp_id": config.channels.wecom.corp_id,
+                "secret": config.channels.wecom.secret,
+                "token": config.channels.wecom.token,
+                "aes_key": config.channels.wecom.aes_key,
+            },
+        ),
+    ]
+    for channel_name, enabled, required in checks:
+        if not enabled:
+            continue
+        if channel_name in ("feishu", "wecom"):
+            report(f"渠道 {channel_name}", None, "已启用，适配器将在后续版本提供，run 阶段不启动")
+            continue
+        enabled_channels.append(channel_name)
+        missing = [k for k, v in required.items() if not v]
+        if missing:
+            report(f"渠道 {channel_name} 凭据", False, f"缺失 {', '.join(missing)}（检查 .env）")
+        else:
+            report(f"渠道 {channel_name} 凭据", True, "已配置")
+    if not enabled_channels:
+        report("渠道", None, "无可用渠道启用（feishu/wecom 规划中），logbot run 将直接退出")
+
+    # 白名单提示
+    if not config.security.allow_conversations and not config.security.allow_senders:
+        report("访问控制", None, "群/用户白名单为空 = 不限制，生产环境建议配置")
+
+    print("-" * 60)
+    print("自检结果: " + ("存在失败项" if failed else "全部通过"))
+    return 1 if failed else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="logbot",
+        description="群机器人形态的 AI 日志取证助手（ChatOps log triage bot）",
+    )
+    parser.add_argument("--version", action="version", version=f"logbot {__version__}")
+    sub = parser.add_subparsers(dest="command")
+
+    run_p = sub.add_parser("run", help="启动机器人")
+    run_p.add_argument("-c", "--config", default="config.yaml", help="配置文件路径")
+
+    doctor_p = sub.add_parser("doctor", help="环境自检")
+    doctor_p.add_argument("-c", "--config", default="config.yaml", help="配置文件路径")
+
+    args = parser.parse_args(argv)
+    if args.command == "run":
+        return cmd_run(args)
+    if args.command == "doctor":
+        return cmd_doctor(args)
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

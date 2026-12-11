@@ -1,0 +1,93 @@
+# ============================================================
+# logbot 主配置模板
+# 复制为 config.yaml 后按需修改；凭据一律通过 ${VAR} 引用 .env
+# ============================================================
+
+backend:
+  # agent 后端：任何支持无头（非交互）模式的 CLI agent 均可
+  #   opencode（默认，开源、模型中立）| claude | codex | gemini
+  #   custom（命令模板接入任意 CLI，见下方示例）
+  type: opencode
+  model: custom/glm-5.3-flash   # 与 agent 全局配置中的模型名一致；留空用 agent 默认模型
+  # CLI 可执行文件路径（可选，默认从 PATH 查找）。
+  # Windows 下会自动绕开 npm .cmd shim 优先直调包内真实 exe，避免消息引号被 cmd 拆散
+  # executable: C:\nvm4w\nodejs\node_modules\opencode-ai\bin\opencode.exe
+  # timeout: 600                 # 单次调用超时（秒），默认 600
+  # attach_port: 0               # 仅 opencode：attach 到已运行的 opencode serve 端口
+  # custom 示例：命令模板接入任意 CLI agent（{project_dir}/{prompt} 运行时替换；
+  # 模板不含 {prompt} 时 prompt 自动追加为最后一个参数；始终 shell=False 执行）
+  # type: custom
+  # command: ["my-agent", "run", "--cwd", "{project_dir}", "--prompt", "{prompt}"]
+
+context:
+  # 项目目录：模型在此目录下工作。
+  #   AGENTS.md          = 角色与铁律（opencode/codex 直接读取）
+  #   CLAUDE.md/GEMINI.md = 首次启动自动生成指向 AGENTS.md 的入口文件
+  #   .opencode/skills/ 下的手册 = 模型"怎么拉日志"的知识来源
+  project_dir: /path/to/your-repo
+
+channels:
+  dingtalk:
+    enabled: true
+    client_id: ${DD_CLIENT_ID}
+    client_secret: ${DD_CLIENT_SECRET}
+  feishu:
+    enabled: false
+    app_id: ${FS_APP_ID}
+    app_secret: ${FS_APP_SECRET}
+  wecom:
+    enabled: false
+    corp_id: ${WX_CORP_ID}
+    secret: ${WX_CORP_SECRET}
+    token: ${WX_TOKEN}
+    aes_key: ${WX_AES_KEY}
+    listen: "127.0.0.1:8080"   # 回调网关监听地址（需公网反代）
+
+security:
+  # 群/用户白名单：空列表 = 不限制（生产建议配置）
+  allow_conversations: []
+  allow_senders: []
+  # LLM 禁止修改文件（取证场景保持 true）
+  deny_edit: true
+
+session:
+  db: sqlite:///logbot.db   # 会话库：按 渠道+群ID 隔离多会话
+
+log:
+  level: info        # debug | info | warning | error
+  # file: logbot.log # 落盘路径（单文件 5MB 轮转 ×3），留空则仅输出控制台
+
+logsource:
+  # 日志源列表：可配置多个，模型按提问要素选择拉取哪些
+  # 详细字段说明见 docs/configuration.md
+
+  # 1) 本地目录（体验用）
+  # - name: server-local
+  #   type: local_dir
+  #   path: /var/log/myapp
+  #   pattern: "*.log"
+
+  # 2) SSH + 远端目录
+  # - name: api-server
+  #   type: ssh_dir
+  #   host: ${SSH_HOST}
+  #   username: ${SSH_USER}
+  #   password: ${SSH_PASSWORD}
+  #   remote_dir: /opt/app/logs
+
+  # 3) HTTP 拉取（日志网关/对象存储直链）
+  # - name: gateway
+  #   type: http
+  #   base_url: https://logs.example.com
+  #   url_template: "/{date}/{hh}.log"
+
+  # 4) 对象存储（设备端日志，S3 兼容）
+  # - name: device-logs
+  #   type: oss_object
+  #   endpoint: ${OSS_ENDPOINT}
+  #   bucket: ${OSS_BUCKET}
+  #   ak: ${OSS_AK}
+  #   sk: ${OSS_SK}
+  #   path_template: "logs/{sn}/{date}/{part}/{hh}*.log"
+  #   # 异步模式：设备日志需先下发上传指令、等待回传对象存储后再拉取
+  #   # fetch_mode: async

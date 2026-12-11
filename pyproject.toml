@@ -1,0 +1,59 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "logbot-ai"
+version = "0.1.0"
+description = "ChatOps 形态的 AI 日志取证助手：在钉钉/飞书/企业微信群里 @机器人，说设备号+时间窗，拿回带证据链的分析报告"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+authors = [{ name = "logbot contributors" }]
+keywords = ["chatops", "llm-agent", "log-analysis", "observability", "dingtalk", "feishu", "wecom"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: System :: Logging",
+    "Topic :: Software Development :: Debuggers",
+]
+
+dependencies = [
+    "dingtalk-stream>=0.20",
+    "lark-oapi>=1.2",
+    "pyyaml>=6.0",
+    "python-dotenv>=1.0",
+    "httpx>=0.27",
+    "requests>=2.31",
+]
+
+[project.optional-dependencies]
+ssh = ["paramiko>=3.4"]
+oss = ["oss2>=2.18"]
+wecom = ["fastapi>=0.110", "uvicorn>=0.29", "pycryptodome>=3.20"]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "ruff>=0.4"]
+
+[project.scripts]
+logbot = "logbot.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/logbot"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["logbot"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
