@@ -7,7 +7,7 @@
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11+-green.svg)](pyproject.toml)
-[![CI](https://github.com/yourorg/logbot-ai/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
+[![CI](https://github.com/TunnelingAI/logbot-ai/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
 
 ## 解决什么问题
 
@@ -41,39 +41,42 @@
 
 ## 核心特性
 
-- 🧾 **确定性取证管线** — 日志拉取走脚本而非 LLM，模型只做归因；无证据不下结论
+- 🧾 **确定性取证管线** — 日志拉取走确定性管线而非 LLM；管线没查到时交模型补充排查；无证据不下结论
 - 🧩 **Skill 取证手册** — 取证流程是可编辑的 Markdown（兼容 opencode skills），改手册不改代码
-- 💬 **三渠道** — 钉钉(Stream)、飞书(长连接) 免公网；企业微信(回调)可选
+- 💬 **三渠道** — 钉钉(Stream)、飞书(长连接) 免公网；企业微信(回调)需 HTTPS 域名
 - 👥 **群内协同** — 问答、证据、结论天然同步共享，聊天记录即排障档案
-- 🔌 **可插拔日志源，同步/异步双模式** — SSH/HTTP/本地即时同步拉取；设备终端日志异步回传（下发上传指令 → 等待 OSS 落盘 → 自动拉取分析），接口化扩展
-- 🛡️ **安全边界** — LLM 禁改文件、凭据仅走环境变量、群白名单
-- 💻 **跨平台** — Windows / macOS / Linux（Docker、systemd 部署模板齐备）
+- 🔌 **可插拔日志源，同步/异步双模式** — 本地目录 / SSH / HTTP 即时同步拉取；对象存储支持设备终端日志异步回传（下发上传指令 → 等待对象落盘 → 自动拉取分析），接口化扩展
+- 🛡️ **安全边界** — 凭据仅走环境变量、群/用户白名单、企微回调验签；模型行为受 AGENTS.md 与手册约束（硬隔离建议见安全文档）
+- 💻 **跨平台** — Windows / macOS / Linux（Docker、systemd 模板与 Windows 服务说明齐备）
 
 ## 快速开始（约 10 分钟）
 
-**前置**：Python 3.11+（或 Docker）；一个 OpenAI 兼容模型 API Key；
+**前置**：Python 3.11+；一个已安装并配置好模型的 agent CLI（默认 [opencode](https://opencode.ai)，也可用 Claude Code / Codex / Gemini CLI）；
 钉钉或飞书的应用凭据（开放平台创建应用→开机器人→拉进群，无需公网）。
 
 **1. 安装**
 
 ```bash
-pip install logbot-ai        # 或 docker compose up -d
-# 发布到 PyPI 前可从源码安装：pip install -e .
+git clone https://github.com/TunnelingAI/logbot-ai && cd logbot-ai
+pip install .                # 发布到 PyPI 后：pip install logbot-ai
 ```
 
 **2. 最小配置 `config.yaml`**（凭据放 `.env`）
 
 ```yaml
+context:
+  project_dir: /path/to/your-repo   # 必填：agent 的工作目录
 backend:
   type: opencode              # 默认；可换 claude / codex / gemini / custom
-  model: your-model
 channels:
   dingtalk:
+    enabled: true
     client_id:  ${DD_CLIENT_ID}
     client_secret: ${DD_CLIENT_SECRET}
 logsource:
-  - type: local_dir
-    path: /var/log/myapp      # 先用本地日志体验；SSH/OSS 见文档
+  - name: app
+    type: local_dir
+    path: /var/log/myapp      # 先用本地日志体验；SSH / HTTP / 对象存储见文档
 ```
 
 **3. 启动并提问**
@@ -98,13 +101,14 @@ logbot run -c config.yaml
 ## 文档
 
 - [安装指南](docs/installation.md) · [配置参考](docs/configuration.md)
-- [三渠道接入](docs/channels.md) · [Skill 编写](docs/skills-guide.md)
+- [三渠道接入](docs/channels.md) · [Skill 编写](docs/skills-guide.md) · [日志拉取与取证流程](docs/forensics.md)
 - [日志源适配器开发](docs/logsource-dev.md) · [安全模型](docs/security.md)
 - [部署（Docker / systemd / Windows 服务）](docs/deploy.md)
 
 ## Roadmap
 
-- **P2（进行中）**：取证管线落地与可服役部署 · **P3（规划）**：多渠道扩展与文档
+- **已交付**：钉钉 / 飞书 / 企业微信三渠道；本地目录 / SSH / HTTP / 对象存储四类日志源（同步 + 设备日志异步回传）；取证手册、`doctor` 自检、Docker / systemd 部署
+- **规划中**：Slack / Telegram / Discord 渠道；更多日志源类型
 - 变更记录见 [CHANGELOG.md](CHANGELOG.md)
 
 ## FAQ
@@ -118,20 +122,21 @@ logbot run -c config.yaml
 <details>
 <summary>模型怎么知道去哪拉日志？</summary>
 
-它读你的 skill 手册。手册是 Markdown，放在项目 `.opencode/skills/` 下，
-写清"用什么脚本、传什么参数"即可，改完即生效。
+日志在哪由 `config.yaml` 的 `logsource` 决定：每条带检索标识的消息会由确定性管线逐源拉取，
+证据块（来源 + 行号）注入 prompt，不靠模型自己找；管线没查到时，逐源原因会交给模型，由它换关键词、放宽时间窗或按手册补充排查（流程见[日志拉取与取证流程](docs/forensics.md)）。`.opencode/skills/` 下的 Markdown 手册
+则规定模型怎么读证据、按什么格式作答，改手册不改代码（重启后生效）。
 </details>
 
 <details>
 <summary>只能按设备号查吗？</summary>
 
-任意定位标识都可以——设备 SN、traceId、订单号、用户 ID。标识到日志位置的映射由你的日志源模板决定（如 path_template 中的 {sn} 换成 {trace_id}）。
+任意定位标识都可以——设备 SN、traceId、订单号等：消息里长度 ≥ 8 且含数字的片段会被当作检索标识，经日志源模板中的 `{identifier}` 占位符映射到日志位置（path_template / url_template / 对象键模式）。
 </details>
 
 <details>
 <summary>设备上的日志拉不到怎么办？</summary>
 
-设备终端日志走异步模式：机器人下发上传指令 → 等待日志回传对象存储 → 自动拉取分析；设备离线时报告会明确标注"数据截止至最后一次上传"。
+设备终端日志走异步模式：机器人下发上传指令 → 轮询等待日志回传对象存储（默认最多 60 秒，可配）→ 自动拉取分析；超时仍无匹配时，"已等待多久、仍未出现匹配对象"会如实告知模型继续补充排查（模型没给出答复时直接回复用户），不做推测。
 </details>
 
 <details>
@@ -149,7 +154,7 @@ logbot run -c config.yaml
 <details>
 <summary>日志会被上传到别处吗？</summary>
 
-不会。日志只落本地临时目录，仅分析内容发送给你配置的模型 API。
+不会。日志只在运行主机内存中检索，不落临时文件；命中检索标识且落在时间窗内的日志行会作为证据，发送给你所配置 agent 背后的模型服务。日志含敏感信息时请先在日志侧脱敏，详见[安全文档](docs/security.md)。
 </details>
 
 ## 参与贡献

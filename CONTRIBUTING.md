@@ -4,16 +4,16 @@
 
 ## 如何参与
 
-- **提 Issue**：bug 请附 `bot.log` 相关片段（隐去凭据）与复现步骤；新需求请描述场景与预期
+- **提 Issue**：bug 请附 `logbot.log` 相关片段（隐去凭据）与复现步骤；新需求请描述场景与预期
 - **提 PR**：fork → 分支开发 → `ruff check` + `pytest` 通过 → 提交
-- **好的切入点**：新的日志源适配器（实现 `LogSource` 接口）、新的 IM 渠道、文档改进
+- **好的切入点**：新的日志源适配器（实现 `LogSource` 接口，步骤见 [docs/logsource-dev.md](docs/logsource-dev.md)）、新的 IM 渠道、文档改进
 
 ## 本地开发
 
 ```bash
-git clone https://github.com/yourorg/logbot-ai
+git clone https://github.com/TunnelingAI/logbot-ai
 cd logbot-ai
-pip install -e ".[dev]"
+pip install -e ".[dev]"   # 含 ruff、pytest 与全部可选依赖（测试套件需要）
 pytest -q          # 运行测试
 ruff check .       # 代码风格检查
 ```
