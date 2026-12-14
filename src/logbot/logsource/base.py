@@ -4,8 +4,8 @@
 统一返回 FetchResult（ok=False 带失败原因，或空行 + reason 说明扫描范围），
 由上层显式转述给用户；只有配置/参数层面的错误才抛异常。
 
-异步模式（fetch_async）为设备 OSS 回传场景预留的接口位
-（下发上传指令 → 等待对象存储落盘 → 再拉取），P2-1 只定义契约不实现。
+异步模式（fetch_async）用于设备 OSS 回传场景：下发上传指令 → 等待对象存储落盘
+→ 再拉取，由 oss_object 适配器实现；同步适配器沿用基类默认实现。
 """
 
 from __future__ import annotations
@@ -96,9 +96,9 @@ class LogSource(abc.ABC):
         start: datetime | None = None,
         end: datetime | None = None,
     ) -> FetchResult:
-        """异步模式接口位：设备 OSS 回传流程（后续里程碑实现）。"""
+        """异步模式：设备 OSS 回传流程，仅 oss_object 适配器实现。"""
         raise NotImplementedError(
-            f"日志源 {self.name} 尚未实现异步模式（fetch_mode=async 为后续版本预留）"
+            f"日志源 {self.name} 不支持异步模式（fetch_mode=async 仅 oss_object 可用）"
         )
 
 

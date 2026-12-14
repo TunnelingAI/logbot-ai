@@ -128,17 +128,15 @@ def test_time_window_filter_local():
 
 
 def test_factory_runner_injection_and_unknown_type():
-    """工厂分发 ssh_dir 并透传 runner；未知/规划中 type 报错清晰。"""
+    """工厂分发 ssh_dir 并透传 runner；未知 type 报错清晰。"""
     src = create_logsource(_cfg(), runner=_fake_runner())
     assert isinstance(src, SshDirLogSource)
     with pytest.raises(ConfigError, match="不支持的 logsource.type"):
         create_logsource(LogSourceConfig(type="kafka", host="h", username="u"))
-    with pytest.raises(ConfigError, match="规划中"):
-        create_logsource(LogSourceConfig(type="http"))
 
 
 def test_config_logsource_validation(tmp_path):
-    """config 加载校验：未知 type 点名规划中；必填字段缺失报清晰错误。"""
+    """config 加载校验：各类型必填字段缺失时给出清晰错误。"""
 
     def _write(logsource_text):
         path = tmp_path / "config.yaml"
@@ -148,7 +146,7 @@ def test_config_logsource_validation(tmp_path):
         )
         return path
 
-    with pytest.raises(ConfigError, match="规划中"):
+    with pytest.raises(ConfigError, match="url_template"):
         load_config(_write("logsource:\n  - type: http\n"))
     with pytest.raises(ConfigError, match="必须配置"):
         load_config(_write("logsource:\n  - type: ssh_dir\n    host: h\n"))

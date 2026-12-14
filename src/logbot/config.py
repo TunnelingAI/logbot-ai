@@ -21,6 +21,7 @@ from logbot.models import (
     PLANNED_LOGSOURCE_TYPES,
     SUPPORTED_BACKENDS,
     SUPPORTED_LOGSOURCE_TYPES,
+    SUPPORTED_STORE_TYPES,
     BackendConfig,
     ChannelsConfig,
     Config,
@@ -91,6 +92,26 @@ def _section(data: dict, key: str) -> dict:
     return value
 
 
+def _str_map(value: Any, key: str) -> tuple[tuple[str, str], ...]:
+    """字符串映射 → 有序键值对元组（保持可哈希）；值已由 _interpolate 展开 ${VAR}。"""
+    if value is None:
+        return ()
+    if not isinstance(value, dict):
+        raise ConfigError(f"{key} 必须是映射（key: value）")
+    return tuple((str(k).strip(), str(v)) for k, v in value.items() if str(k).strip())
+
+
+def _int_field(data: dict, key: str, default: int, prefix: str) -> int:
+    """正整数字段；缺省取 default，非法或非正数一律 ConfigError。"""
+    try:
+        value = int(data.get(key, default))
+    except (TypeError, ValueError) as e:
+        raise ConfigError(f"{prefix}.{key} 必须是整数: {e}") from e
+    if value <= 0:
+        raise ConfigError(f"{prefix}.{key} 必须大于 0")
+    return value
+
+
 def _str_list(value: Any, key: str) -> tuple[str, ...]:
     """字符串列表；兼容逗号分隔字符串写法。"""
     if value is None or value == "":
@@ -140,6 +161,10 @@ def _parse_channels(data: dict) -> ChannelsConfig:
     dingtalk = _section(data, "dingtalk")
     feishu = _section(data, "feishu")
     wecom = _section(data, "wecom")
+    try:
+        agent_id = int(wecom.get("agent_id", 0) or 0)
+    except (TypeError, ValueError) as e:
+        raise ConfigError(f"channels.wecom.agent_id 必须是整数: {e}") from e
     return ChannelsConfig(
         dingtalk=DingTalkConfig(
             enabled=bool(dingtalk.get("enabled", False)),
@@ -150,14 +175,20 @@ def _parse_channels(data: dict) -> ChannelsConfig:
             enabled=bool(feishu.get("enabled", False)),
             app_id=str(feishu.get("app_id", "") or ""),
             app_secret=str(feishu.get("app_secret", "") or ""),
+            allow_chats=_str_list(feishu.get("allow_chats"), "channels.feishu.allow_chats"),
+            allow_users=_str_list(feishu.get("allow_users"), "channels.feishu.allow_users"),
         ),
         wecom=WeComConfig(
             enabled=bool(wecom.get("enabled", False)),
             corp_id=str(wecom.get("corp_id", "") or ""),
             secret=str(wecom.get("secret", "") or ""),
             token=str(wecom.get("token", "") or ""),
+            agent_id=agent_id,
             aes_key=str(wecom.get("aes_key", "") or ""),
             listen=str(wecom.get("listen", "127.0.0.1:8080") or "127.0.0.1:8080"),
+            callback_path=str(wecom.get("callback_path", "/wecom/callback") or ""),
+            allow_chats=_str_list(wecom.get("allow_chats"), "channels.wecom.allow_chats"),
+            allow_users=_str_list(wecom.get("allow_users"), "channels.wecom.allow_users"),
         ),
     )
 
@@ -265,6 +296,19 @@ def _parse_logsource(data: dict, index: int) -> LogSourceConfig:
         remote_dir=str(data.get("remote_dir", "") or "").strip(),
         timeout=timeout,
         fetch_mode=fetch_mode,
+        url_template=str(data.get("url_template", "") or "").strip(),
+        method=str(data.get("method", "GET") or "GET").strip().upper(),
+        headers=_str_map(data.get("headers"), f"{prefix}.headers"),
+        response_format=str(data.get("response_format", "text") or "text").strip().lower(),
+        store=str(data.get("store", "oss") or "oss").strip().lower(),
+        bucket=str(data.get("bucket", "") or "").strip(),
+        endpoint=str(data.get("endpoint", "") or "").strip(),
+        access_key_id=str(data.get("access_key_id", "") or ""),
+        access_key_secret=str(data.get("access_key_secret", "") or ""),
+        trigger_url=str(data.get("trigger_url", "") or "").strip(),
+        trigger_method=str(data.get("trigger_method", "POST") or "POST").strip().upper(),
+        wait_timeout=_int_field(data, "wait_timeout", 60, prefix),
+        poll_interval=_int_field(data, "poll_interval", 3, prefix),
     )
     if stype == "local_dir" and not cfg.path and not cfg.path_template:
         raise ConfigError(f"{prefix}（local_dir）必须配置 path 或 path_template")
@@ -273,4 +317,40 @@ def _parse_logsource(data: dict, index: int) -> LogSourceConfig:
             raise ConfigError(f"{prefix}（ssh_dir）必须配置 host 与 username")
         if not cfg.remote_dir and not cfg.path_template:
             raise ConfigError(f"{prefix}（ssh_dir）必须配置 remote_dir 或 path_template")
+    if stype == "http":
+        if not cfg.url_template:
+            raise ConfigError(f"{prefix}（http）必须配置 url_template")
+        if cfg.method not in ("GET", "POST"):
+            raise ConfigError(f"{prefix}.method 取值非法: {cfg.method}（可选 GET/POST）")
+        if cfg.response_format not in ("text", "json"):
+            raise ConfigError(
+                f"{prefix}.response_format 取值非法: {cfg.response_format}（可选 text/json）"
+            )
+    if stype == "oss_object":
+        if cfg.store not in SUPPORTED_STORE_TYPES:
+            raise ConfigError(
+                f"{prefix}.store 取值非法: {cfg.store}"
+                f"（可选 {'/'.join(SUPPORTED_STORE_TYPES)}）"
+            )
+        if cfg.store == "local" and not cfg.path:
+            raise ConfigError(f"{prefix}（oss_object/local）必须配置 path 作为存储根目录")
+        if cfg.store == "oss":
+            missing = [
+                label
+                for label, value in (
+                    ("bucket", cfg.bucket),
+                    ("endpoint", cfg.endpoint),
+                    ("access_key_id", cfg.access_key_id),
+                    ("access_key_secret", cfg.access_key_secret),
+                )
+                if not value
+            ]
+            if missing:
+                raise ConfigError(f"{prefix}（oss_object/oss）缺少必填配置: {', '.join(missing)}")
+        if cfg.trigger_method not in ("GET", "POST"):
+            raise ConfigError(
+                f"{prefix}.trigger_method 取值非法: {cfg.trigger_method}（可选 GET/POST）"
+            )
+    if fetch_mode == "async" and stype != "oss_object":
+        raise ConfigError(f"{prefix}.fetch_mode=async 目前仅支持 oss_object 类型")
     return cfg

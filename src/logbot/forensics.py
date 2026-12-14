@@ -2,7 +2,7 @@
 
 职责边界：本模块只做「确定性解析 + 同步拉取 + 结构化汇总 + 文案组装」，
 不调用任何模型；证据行渲染复用 textfmt，「无证据不下结论」的最终表达
-（交模型归因 or 直接回复无证据原因）由会话层（conversation.py）决策。
+（交模型归因 / 转交模型补充排查 / 兜底回复无证据原因）由会话层决策。
 
 确定性纪律：标识与时间窗解析全部基于显式规则（正则 + 固定时段表），
 不猜、不回退到玄学；解析不出就明确返回 None，由上层走既定缺省策略。
@@ -40,19 +40,25 @@ _ABS_RANGE = re.compile(
     rf"(?P<h2>\d{{1,2}}):(?P<m2>\d{{2}})(?::(?P<s2>\d{{2}}))?"
 )
 
+# 相对日用词；「大前天」排在最前，避免被「前天」抢先匹配
+_DAYS = "大前天|今天|今日|昨天|昨日|前天"
+
 # 2) 相对日（+可选时段词）+ 钟点区间：「昨天 09:00-12:00」「今天下午 14:00-15:00」
 #    钟点区间比时段词更精确，同一相对日两者都出现时优先采用钟点区间。
 _REL_RANGE = re.compile(
-    rf"(?P<day>今天|今日|昨天|昨日|前天)(?P<period>上午|中午|下午|晚上)?\s*"
+    rf"(?P<day>{_DAYS})(?P<period>上午|中午|下午|晚上)?\s*"
     rf"(?P<h1>\d{{1,2}}):(?P<m1>\d{{2}})(?::(?P<s1>\d{{2}}))?\s*{_SEP}\s*"
     rf"(?P<h2>\d{{1,2}}):(?P<m2>\d{{2}})(?::(?P<s2>\d{{2}}))?"
 )
 
 # 3) 相对日 + 时段词：「今天下午」（固定时段表，见 _PERIOD_RANGES）
-_REL_PERIOD = re.compile(r"(?P<day>今天|今日|昨天|昨日|前天)(?P<period>上午|中午|下午|晚上)")
+_REL_PERIOD = re.compile(rf"(?P<day>{_DAYS})(?P<period>上午|中午|下午|晚上)")
+
+# 4) 相对日单独出现：「昨天」「前天」→ 该日全天（最后匹配，避免抢更精确的写法）
+_REL_DAY = re.compile(rf"(?P<day>{_DAYS})")
 
 # 相对日偏移（天）
-_DAY_OFFSETS = {"今天": 0, "今日": 0, "昨天": 1, "昨日": 1, "前天": 2}
+_DAY_OFFSETS = {"大前天": 3, "今天": 0, "今日": 0, "昨天": 1, "昨日": 1, "前天": 2}
 # 固定时段表（确定性，不做日出日落之类的动态推断）
 _PERIOD_RANGES = {
     "上午": (time(6, 0), time(12, 0)),
@@ -93,7 +99,8 @@ def extract_time_window(
     1. 绝对日期+钟点区间：「2026-12-11 10:00~11:00」「2026-12-11 10:00-11:30:00」；
     2. 相对日（+时段词）+钟点区间：「昨天 09:00-12:00」「今天下午 14:00-15:00」
        （相对日按 Asia/Shanghai 本地时间解析，参考时刻由 now 或 _cn_now() 给出）；
-    3. 相对日+时段词：「今天下午」（下午=12:00-18:00；上午/中午/晚上同理）。
+    3. 相对日+时段词：「今天下午」（下午=12:00-18:00；上午/中午/晚上同理）；
+    4. 相对日单独出现：「昨天」「前天」→ 该日 00:00–23:59:59（优先级最低）。
     非法取值（13 月、25 时、start > end 等）一律视为解析不出返回 None；
     上层对 None 的缺省策略是「当天 00:00–24:00」全天窗口。
     """
@@ -114,6 +121,10 @@ def extract_time_window(
         day = today - timedelta(days=_DAY_OFFSETS[m["day"]])
         lo, hi = _PERIOD_RANGES[m["period"]]
         return datetime.combine(day, lo), datetime.combine(day, hi)
+    m = _REL_DAY.search(text or "")
+    if m:
+        day = today - timedelta(days=_DAY_OFFSETS[m["day"]])
+        return datetime.combine(day, time(0, 0)), datetime.combine(day, time(23, 59, 59))
     return None
 
 
@@ -138,7 +149,7 @@ def _validated(
 
 @dataclass(frozen=True)
 class ForensicsContext:
-    """一次取证编排的结构化汇总（会话层据此决定走证据归因还是无证据回复）。"""
+    """一次取证编排的结构化汇总（会话层据此决定走证据归因还是转交补充排查）。"""
 
     identifier: str
     start: datetime
@@ -228,23 +239,54 @@ def build_evidence_prompt(prompt: str, ctx: ForensicsContext) -> str:
     return "\n\n".join(parts)
 
 
-def build_no_evidence_reply(ctx: ForensicsContext) -> str:
-    """无证据的确定性回复：逐源转述无匹配/失败原因，不做任何推测。"""
-    window_note = "" if ctx.window_from_message else "（消息未指定时间窗，取当天全天）"
+def _window_note(ctx: ForensicsContext) -> str:
+    """时间窗缺省说明：消息没给可解析时间窗时，提示当前用的是当天全天。"""
+    return "" if ctx.window_from_message else "（消息未指定时间窗，取当天全天）"
+
+
+def _no_evidence_rows(ctx: ForensicsContext) -> list[str]:
+    """逐源结果行：点名来源 + 无匹配/失败 + 原因（兜底回复与补充排查 prompt 共用）。"""
     rows = []
     for r in ctx.results:
         label = "拉取失败" if not r.ok else "扫描完成但无匹配"
         rows.append(f"• [{r.source}] {label}：{r.reason or '（无补充说明）'}")
+    return rows
+
+
+def build_no_evidence_reply(ctx: ForensicsContext) -> str:
+    """无证据的确定性回复：逐源转述无匹配/失败原因，不做任何推测。
+
+    仅在「管线未命中、且模型补充排查也没能给出答复」时作为兜底文案使用。
+    """
     return "\n".join(
         [
             f"未在配置的日志源中检索到「{ctx.identifier}」的证据，不做推测。",
             f"检索标识: {ctx.identifier}",
-            f"时间窗: {_fmt_window(ctx)}{window_note}",
+            f"时间窗: {_fmt_window(ctx)}{_window_note(ctx)}",
             "逐源结果:",
-            *rows,
+            *_no_evidence_rows(ctx),
             "建议: 确认标识/时间窗是否正确后重试，或直接粘贴关键日志片段。",
         ]
     )
+
+
+def build_no_evidence_prompt(prompt: str, ctx: ForensicsContext) -> str:
+    """组装「管线未命中」的 agent prompt：转述逐源结果，交模型补充排查。
+
+    管线只按「标识 + 时间窗」扫一遍；模型可以换关键词、放宽时间窗，或到管线
+    没覆盖的位置继续查。日志内容只能来自真实拉取结果，取不到证据时须如实说明。
+    """
+    note = "\n".join(
+        [
+            f"系统已按「{ctx.identifier}」在 {_fmt_window(ctx)}{_window_note(ctx)} "
+            "检索了配置的日志源，未取得任何证据。逐源结果:",
+            *_no_evidence_rows(ctx),
+            "要求: 你可以换关键词、放宽时间窗，或用项目里的技能/工具到其他位置继续排查；"
+            "日志内容只能来自实际拉取结果，禁止编造。若仍取不到相关日志，"
+            "先转述上述逐源原因，再明确回复未取到证据，不要给出推测性结论。",
+        ]
+    )
+    return "\n\n".join([prompt, "---", note])
 
 
 def _fmt_window(ctx: ForensicsContext) -> str:

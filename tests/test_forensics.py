@@ -4,7 +4,14 @@ from datetime import datetime
 
 import pytest
 
-from logbot.forensics import extract_identifier, extract_time_window
+from logbot.forensics import (
+    ForensicsContext,
+    build_no_evidence_prompt,
+    build_no_evidence_reply,
+    extract_identifier,
+    extract_time_window,
+)
+from logbot.logsource.base import FetchResult
 
 # 相对时间统一用固定「现在」，测试不依赖真实时钟
 _NOW = datetime(2026, 12, 11, 15, 30)
@@ -91,9 +98,69 @@ def test_window_afternoon_with_clock_range_wins():
     )
 
 
+def test_window_bare_relative_day_whole_day():
+    """相对日单独出现：昨天/前天/大前天 → 该日全天，不再静默回退到今天。"""
+    assert extract_time_window("昨天为什么离线", now=_NOW) == (
+        datetime(2026, 12, 10, 0, 0),
+        datetime(2026, 12, 10, 23, 59, 59),
+    )
+    assert extract_time_window("前天掉线了", now=_NOW) == (
+        datetime(2026, 12, 9, 0, 0),
+        datetime(2026, 12, 9, 23, 59, 59),
+    )
+    # 「大前天」不被「前天」抢先匹配：带时段词时按大前天计算
+    assert extract_time_window("大前天下午重启过", now=_NOW) == (
+        datetime(2026, 12, 8, 12, 0),
+        datetime(2026, 12, 8, 18, 0),
+    )
+
+
 def test_window_unparseable_returns_none():
     """无日期钟点结构 / 非法月份 / 逆序窗口一律视为解析不出。"""
     assert extract_time_window("下午三点左右挂的", now=_NOW) is None
     assert extract_time_window("最近老是出问题", now=_NOW) is None
     assert extract_time_window("2026-13-40 10:00-11:00", now=_NOW) is None
     assert extract_time_window("今天 15:00-14:00", now=_NOW) is None
+
+
+def _no_evidence_ctx(window_from_message: bool) -> ForensicsContext:
+    return ForensicsContext(
+        identifier="X100B123456789012345",
+        start=datetime(2026, 12, 11, 0, 0),
+        end=datetime(2026, 12, 11, 23, 59, 59),
+        window_from_message=window_from_message,
+        results=(
+            FetchResult(
+                source="server-local", identifier="X100B123456789012345", reason="无匹配行"
+            ),
+            FetchResult(
+                source="robot-oss", identifier="X100B123456789012345", ok=False, reason="超时"
+            ),
+        ),
+    )
+
+
+def test_no_evidence_prompt_keeps_user_message_and_per_source_reasons():
+    """补充排查 prompt：用户原消息在前，逐源点名无匹配/失败与原因，并写明禁止编造。"""
+    ctx = _no_evidence_ctx(window_from_message=True)
+    prompt = build_no_evidence_prompt("X100B123456789012345 为什么离线", ctx)
+
+    assert prompt.startswith("X100B123456789012345 为什么离线\n\n---\n\n")
+    assert "系统已按「X100B123456789012345」在 2026-12-11 00:00:00 ~ 2026-12-11 23:59:59" in prompt
+    assert "未取得任何证据" in prompt
+    assert "• [server-local] 扫描完成但无匹配：无匹配行" in prompt
+    assert "• [robot-oss] 拉取失败：超时" in prompt
+    assert "禁止编造" in prompt
+    assert "不要给出推测性结论" in prompt
+    assert "取当天全天" not in prompt  # 时间窗来自消息时不加缺省说明
+
+
+def test_no_evidence_prompt_and_reply_note_default_window():
+    """消息未给时间窗：补充排查 prompt 与兜底回复都注明「取当天全天」。"""
+    ctx = _no_evidence_ctx(window_from_message=False)
+
+    assert "（消息未指定时间窗，取当天全天）" in build_no_evidence_prompt("why", ctx)
+    reply = build_no_evidence_reply(ctx)
+    assert "（消息未指定时间窗，取当天全天）" in reply
+    assert "未在配置的日志源中检索到" in reply
+    assert "• [robot-oss] 拉取失败：超时" in reply

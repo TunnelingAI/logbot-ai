@@ -13,14 +13,22 @@ from pathlib import Path
 from logbot import __version__
 from logbot.agent import create_agent
 from logbot.channels.dingtalk import DingTalkChannel
+from logbot.channels.feishu import FeishuChannel
+from logbot.channels.wecom import WecomChannel
 from logbot.config import load_config
 from logbot.conversation import ConversationRunner
 from logbot.doctor_checks import (
     CheckResult,
     check_dingtalk_connectivity,
     check_dingtalk_credentials,
+    check_feishu_connectivity,
+    check_feishu_credentials,
+    check_http,
     check_local_dir,
+    check_oss_object,
     check_ssh_dir,
+    check_wecom_connectivity,
+    check_wecom_credentials,
 )
 from logbot.errors import ConfigError, SkillError
 from logbot.logsource import create_logsource
@@ -109,10 +117,36 @@ def _build_logsources(config: Config) -> tuple[LogSource, ...]:
 
 
 def _build_channels(config: Config, runner: ConversationRunner) -> list:
-    """按启用状态实例化渠道；飞书/企微将在后续版本提供。"""
+    """按启用状态实例化渠道。
+
+    渠道启用但凭据未配置齐全时不启动（告警提示，不带病运行）。
+    """
     channels = []
     if config.channels.dingtalk.enabled:
         channels.append(DingTalkChannel(config.channels.dingtalk, runner, config.security))
+    feishu_cfg = config.channels.feishu
+    if feishu_cfg.enabled:
+        if not feishu_cfg.app_id or not feishu_cfg.app_secret:
+            logger.warning(
+                "渠道 feishu 已启用但 app_id/app_secret 未配置，不启动（检查 config.yaml 与 .env）"
+            )
+        else:
+            channels.append(FeishuChannel(feishu_cfg, runner, config.security))
+    wecom_cfg = config.channels.wecom
+    if wecom_cfg.enabled:
+        if not (
+            wecom_cfg.corp_id
+            and wecom_cfg.secret
+            and wecom_cfg.agent_id
+            and wecom_cfg.token
+            and wecom_cfg.aes_key
+        ):
+            logger.warning(
+                "渠道 wecom 已启用但 corp_id/secret/agent_id/token/aes_key 未配置齐全，"
+                "不启动（检查 config.yaml 与 .env）"
+            )
+        else:
+            channels.append(WecomChannel(wecom_cfg, runner, config.security))
     return channels
 
 
@@ -129,9 +163,7 @@ def _load_skills_context(config: Config) -> str:
         dir_path = config.context.project_dir / dir_path
     skills = load_skills(dir_path)
     if skills:
-        logger.info(
-            "已加载取证手册 %d 篇: %s", len(skills), ", ".join(s.name for s in skills)
-        )
+        logger.info("已加载取证手册 %d 篇: %s", len(skills), ", ".join(s.name for s in skills))
     else:
         logger.warning("skills 已启用但目录下无手册: %s", dir_path)
     return render_skills_context(skills)
@@ -189,6 +221,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     source_names = ", ".join(s.name for s in logsources) if logsources else "未配置（纯对话模式）"
     print(f"  日志源:      {source_names}")
     print(f"  已启渠道:    {', '.join(ch.name for ch in channels)}")
+    if any(ch.name == "feishu" for ch in channels):
+        print("  飞书渠道:    长连接已就绪（私聊直接触发；群聊需 @机器人）")
+    if any(ch.name == "wecom" for ch in channels):
+        wecom_listen = config.channels.wecom.listen
+        wecom_path = config.channels.wecom.callback_path or "/wecom/callback"
+        print(f"  企微渠道:    回调网关 http://{wecom_listen}{wecom_path}（需公网反向代理）")
     print("等待群 @机器人 消息...")
     print("=" * 60)
 
@@ -197,6 +235,10 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     try:
         asyncio.run(_run_all())
+    except ConfigError as e:
+        # 如飞书渠道 SDK 未安装：启动即报错，不带病运行
+        logger.error("渠道启动失败: %s", e)
+        return 1
     except KeyboardInterrupt:
         logger.info("收到退出信号，logbot-ai 已停止")
     return 0
@@ -284,11 +326,40 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                     report(conn.name, conn.passed, conn.detail)
         except Exception as e:  # 单项检查异常不中断整体
             report("渠道 dingtalk", False, f"检查异常: {e}")
-    for planned in ("feishu", "wecom"):
-        if getattr(config.channels, planned).enabled:
-            report(f"渠道 {planned}", None, "已启用，适配器将在后续版本提供，run 阶段不启动")
+    if config.channels.feishu.enabled:
+        enabled_channels.append("feishu")
+        try:
+            cred = check_feishu_credentials(config.channels.feishu)
+            report(cred.name, cred.passed, cred.detail)
+            if cred.passed:
+                if offline:
+                    report("渠道 feishu 连通性", None, "已跳过（--offline），凭据未实测")
+                else:
+                    conn = check_feishu_connectivity(
+                        config.channels.feishu.app_id,
+                        config.channels.feishu.app_secret,
+                    )
+                    report(conn.name, conn.passed, conn.detail)
+        except Exception as e:  # 单项检查异常不中断整体
+            report("渠道 feishu", False, f"检查异常: {e}")
+    if config.channels.wecom.enabled:
+        enabled_channels.append("wecom")
+        try:
+            cred = check_wecom_credentials(config.channels.wecom)
+            report(cred.name, cred.passed, cred.detail)
+            if cred.passed:
+                if offline:
+                    report("渠道 wecom 连通性", None, "已跳过（--offline），凭据未实测")
+                else:
+                    conn = check_wecom_connectivity(
+                        config.channels.wecom.corp_id,
+                        config.channels.wecom.secret,
+                    )
+                    report(conn.name, conn.passed, conn.detail)
+        except Exception as e:  # 单项检查异常不中断整体
+            report("渠道 wecom", False, f"检查异常: {e}")
     if not enabled_channels:
-        report("渠道", None, "无可用渠道启用（feishu/wecom 规划中），logbot run 将直接退出")
+        report("渠道", None, "无可用渠道启用，logbot run 将直接退出")
 
     # 日志源可达性（逐项互不阻断；单项异常转成失败项，不中断整体）
     if not config.logsources:
@@ -299,12 +370,16 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                 results = check_local_dir(source_cfg)
             elif source_cfg.type == "ssh_dir":
                 results = check_ssh_dir(source_cfg, probe_network=not offline)
+            elif source_cfg.type == "http":
+                results = check_http(source_cfg)
+            elif source_cfg.type == "oss_object":
+                results = check_oss_object(source_cfg)
             else:
                 results = [
                     CheckResult(
                         f"日志源 {source_cfg.name}（{source_cfg.type}）",
                         None,
-                        "规划中的日志源类型，跳过检查",
+                        "未支持的日志源类型，跳过检查",
                     )
                 ]
         except Exception as e:  # 单项检查异常不中断整体

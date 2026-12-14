@@ -1,8 +1,9 @@
 """P2-3 全链路集成测试：群消息 → 取证编排 → 证据链 prompt → agent 回复。
 
 用 tmp_path 造 local_dir 日志 + RecordingAgent（假 agent 后端，记录收到的
-prompt 与 session_id），验证：证据块含文件路径/行号/时间戳、无证据不调模型、
-无日志源或无标识走原对话路径、手册上下文仍在、降级重试不被破坏。
+prompt 与 session_id），验证：证据块含文件路径/行号/时间戳、无证据转交模型
+补充排查且模型失败时确定性兜底、无日志源或无标识走原对话路径、手册上下文
+仍在、降级重试不被破坏。
 """
 
 import asyncio
@@ -22,19 +23,25 @@ MSG = f"{SN} 2026-12-11 10:00~11:00 为什么失败"
 
 
 class RecordingAgent(AgentBackend):
-    """假 agent 后端：记录每次调用的 prompt 与 session_id，按脚本出队返回结果。"""
+    """假 agent 后端：记录每次调用的 prompt 与 session_id，按脚本出队返回结果。
+
+    error 非空时抛出该异常，用于模拟 agent 命令缺失/超时等调用失败。
+    """
 
     name = "recording"
 
-    def __init__(self, results=None, skills_context=""):
+    def __init__(self, results=None, skills_context="", error=None):
         super().__init__(Path("."), timeout=5, skills_context=skills_context)
         self.results = list(results or [])
+        self.error = error
         self.prompts: list[str] = []
         self.calls: list[str | None] = []
 
     def run(self, prompt, session_id=None):
         self.prompts.append(prompt)
         self.calls.append(session_id)
+        if self.error is not None:
+            raise self.error
         if self.results:
             return self.results.pop(0)
         return AgentResult(text="已基于证据完成归因", session_id="s-new")
@@ -88,32 +95,73 @@ def test_evidence_prompt_full_chain(tmp_path):
     assert "boot ok" not in prompt
 
 
-def test_no_evidence_reply_without_agent_call(tmp_path):
-    """扫描成功但零匹配：逐源转述原因直接回复，不调模型（无证据不下结论）。"""
+def test_no_evidence_handed_to_agent(tmp_path):
+    """扫描成功但零匹配：逐源原因拼进 prompt 交模型补充排查，回复取模型文本。"""
     _log_file(tmp_path, text="hello\nworld\n")
-    agent = RecordingAgent()
+    agent = RecordingAgent(
+        results=[AgentResult(text="已换关键词复查，仍无相关日志", session_id="s2")]
+    )
     runner = ConversationRunner(agent, _store(tmp_path), logsources=(_source(tmp_path),))
 
     reply = asyncio.run(runner.handle("dingtalk", "c1", MSG))
 
-    assert agent.prompts == []  # agent 未被调用
-    assert f"未在配置的日志源中检索到「{SN}」的证据" in reply
-    assert "扫描完成但无匹配" in reply
-    assert "[server-local]" in reply
-    assert "不做推测" in reply
+    assert reply == "已换关键词复查，仍无相关日志"
+    assert len(agent.prompts) == 1  # 调用模型一次
+    prompt = agent.prompts[0]
+    assert prompt.startswith(MSG)  # 用户原消息在前
+    assert f"系统已按「{SN}」在 2026-12-11 10:00:00 ~ 2026-12-11 11:00:00 " in prompt
+    assert "未取得任何证据" in prompt
+    assert "逐源结果:" in prompt
+    assert "[server-local] 扫描完成但无匹配" in prompt
+    assert "禁止编造" in prompt
+    assert "未取到证据" in prompt
 
 
-def test_fetch_failure_reply(tmp_path):
-    """拉取失败（目录不存在）：回复点名来源与失败原因，不臆测、不调模型。"""
-    agent = RecordingAgent()
+def test_fetch_failure_handed_to_agent(tmp_path):
+    """拉取失败（目录不存在）：失败来源与原因交模型，由模型决定换途径排查或如实告知。"""
+    agent = RecordingAgent(results=[AgentResult(text="请确认服务器目录配置", session_id="s2")])
     src = _source(tmp_path, path=str(tmp_path / "nope"))
     runner = ConversationRunner(agent, _store(tmp_path), logsources=(src,))
 
     reply = asyncio.run(runner.handle("dingtalk", "c1", MSG))
 
-    assert agent.prompts == []
-    assert "拉取失败" in reply
-    assert "目录不存在" in reply
+    assert reply == "请确认服务器目录配置"
+    prompt = agent.prompts[0]
+    assert "未取得任何证据" in prompt
+    assert "[server-local] 拉取失败" in prompt
+    assert "目录不存在" in prompt
+
+
+def test_no_evidence_fallback_when_agent_fails(tmp_path):
+    """管线未命中且模型失败：确定性逐源原因兜底并注明模型未完成，不留空回复、不推测。"""
+    _log_file(tmp_path, text="hello\n")
+    # 路径 A：agent 返回 ok=False（执行失败或无文本回复）
+    agent = RecordingAgent(results=[AgentResult(text="", ok=False)])
+    runner = ConversationRunner(agent, _store(tmp_path), logsources=(_source(tmp_path),))
+    reply = asyncio.run(runner.handle("dingtalk", "c1", MSG))
+    assert reply.startswith(f"未在配置的日志源中检索到「{SN}」的证据")
+    assert "扫描完成但无匹配" in reply
+    assert "不做推测" in reply
+    assert "模型补充排查未完成" in reply
+
+    # 路径 B：agent 命令缺失（抛 FileNotFoundError）
+    agent_b = RecordingAgent(error=FileNotFoundError("recording"))
+    runner_b = ConversationRunner(agent_b, _store(tmp_path), logsources=(_source(tmp_path),))
+    reply_b = asyncio.run(runner_b.handle("dingtalk", "c2", MSG))
+    assert reply_b.startswith("未在配置的日志源中检索到")
+    assert "模型补充排查未完成：未找到 recording 命令" in reply_b
+
+
+def test_model_failure_with_evidence_keeps_error_text(tmp_path):
+    """有证据但模型失败：仍只回复失败说明，不误报「未检索到证据」。"""
+    _log_file(tmp_path, text=f"2026-12-11 10:01:00 ERROR sn={SN} task failed\n")
+    agent = RecordingAgent(error=FileNotFoundError("recording"))
+    runner = ConversationRunner(agent, _store(tmp_path), logsources=(_source(tmp_path),))
+
+    reply = asyncio.run(runner.handle("dingtalk", "c1", MSG))
+
+    assert "未找到 recording 命令" in reply
+    assert "未在配置的日志源中检索到" not in reply
 
 
 def test_plain_path_without_forensics(tmp_path):
@@ -168,6 +216,27 @@ def test_degrade_retry_preserved_with_evidence(tmp_path):
     assert "以下为系统拉取的日志证据" in agent.prompts[1]
 
 
+def test_degrade_retry_preserved_without_evidence(tmp_path):
+    """无证据时复用会话失败：降级新会话重试一次，两次 prompt 都带逐源原因。"""
+    _log_file(tmp_path, text="hello\n")
+    store = _store(tmp_path)
+    store.save("dingtalk", "c1", "old")
+    agent = RecordingAgent(
+        [
+            AgentResult(text="失败", ok=False, retryable=True),
+            AgentResult(text="成功", session_id="new"),
+        ]
+    )
+    runner = ConversationRunner(agent, store, logsources=(_source(tmp_path),))
+
+    reply = asyncio.run(runner.handle("dingtalk", "c1", MSG))
+
+    assert reply == "成功"
+    assert agent.calls == ["old", None]
+    assert len(agent.prompts) == 2
+    assert all("未取得任何证据" in p for p in agent.prompts)
+
+
 def test_evidence_truncated_at_limit(tmp_path):
     """证据超过 200 行：只展示前 200 行，块尾注明总行数（不静默丢弃）。"""
     rows = [f"2026-12-11 10:{i // 60:02d}:{i % 60:02d} sn={SN} event {i}" for i in range(250)]
@@ -197,3 +266,18 @@ def test_default_full_day_window(tmp_path, monkeypatch):
     prompt = agent.prompts[0]
     assert "时间窗: 2026-12-11 00:00:00 ~ 2026-12-11 23:59:59" in prompt
     assert "morning crash" in prompt  # 当天全天窗口命中
+
+
+def test_no_evidence_prompt_notes_default_window(tmp_path, monkeypatch):
+    """无证据且消息无时间窗：prompt 注明「取当天全天」，模型据此判断是否放宽/收窄窗口。"""
+    monkeypatch.setattr(forensics_mod, "_cn_now", lambda: datetime(2026, 12, 11, 15, 0))
+    _log_file(tmp_path, text="hello\n")
+    agent = RecordingAgent()
+    runner = ConversationRunner(agent, _store(tmp_path), logsources=(_source(tmp_path),))
+
+    asyncio.run(runner.handle("dingtalk", "c1", f"{SN} 挂了帮我看看"))
+
+    prompt = agent.prompts[0]
+    assert "系统已按" in prompt
+    assert "（消息未指定时间窗，取当天全天）" in prompt
+    assert "未取得任何证据" in prompt

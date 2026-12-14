@@ -6,6 +6,7 @@
 import json
 import socket
 import sys
+import types
 import urllib.error
 from pathlib import Path
 
@@ -17,7 +18,9 @@ from logbot.doctor_checks import (
     PROBE_IDENTIFIER,
     check_dingtalk_connectivity,
     check_dingtalk_credentials,
+    check_http,
     check_local_dir,
+    check_oss_object,
     check_ssh_dir,
 )
 from logbot.models import DingTalkConfig, LogSourceConfig
@@ -254,6 +257,121 @@ def test_ssh_reachable_reports_unverified(monkeypatch):
     assert results[0].passed is True
     assert "网络可达" in results[0].detail
     assert "未验证" in results[0].detail
+
+
+# ---------- http 日志源：只校验配置，不发请求 ----------
+
+
+def _http_cfg(**overrides) -> LogSourceConfig:
+    defaults = {
+        "name": "api",
+        "type": "http",
+        "url_template": "https://logs.example.com/api/{identifier}/app.log",
+    }
+    defaults.update(overrides)
+    return LogSourceConfig(**defaults)
+
+
+def test_http_ready_without_request(monkeypatch):
+    """模板渲染正常 → 通过；doctor 全程不发起请求。"""
+
+    def fail_open(*args, **kwargs):
+        raise AssertionError("check_http 不应发起网络请求")
+
+    monkeypatch.setattr("urllib.request.urlopen", fail_open)
+    results = check_http(_http_cfg())
+    assert len(results) == 1
+    assert results[0].passed is True
+    assert PROBE_IDENTIFIER in results[0].detail
+
+
+def test_http_template_missing_identifier():
+    """url_template 缺 {identifier} → 失败并点名占位符。"""
+    results = check_http(_http_cfg(url_template="https://logs.example.com/fixed.log"))
+    assert results[0].passed is False
+    assert "{identifier}" in results[0].detail
+
+
+def test_http_invalid_method_and_format():
+    """method/response_format 非法 → 分别点名，不回显其他配置。"""
+    results = check_http(_http_cfg(method="DELETE", response_format="xml"))
+    details = [r.detail for r in results if r.passed is False]
+    assert any("method 取值非法" in d for d in details)
+    assert any("response_format 取值非法" in d for d in details)
+
+
+# ---------- oss_object 日志源：后端配置与可选依赖 ----------
+
+
+def _oss_cfg(**overrides) -> LogSourceConfig:
+    defaults = {
+        "name": "robot",
+        "type": "oss_object",
+        "store": "oss",
+        "bucket": "robot-logs",
+        "endpoint": "https://oss-cn-hangzhou.aliyuncs.com",
+        "access_key_id": "ak-test",
+        "access_key_secret": "sk-test",
+        "path_template": "logs/{identifier}/*.log",
+    }
+    defaults.update(overrides)
+    return LogSourceConfig(**defaults)
+
+
+def test_oss_object_local_store(tmp_path):
+    """store=local：目录存在 → 通过；不存在 → 失败并点名路径。"""
+    cfg = _oss_cfg(store="local", path=str(tmp_path / "store"))
+    missing = check_oss_object(cfg)
+    assert any(r.passed is False and "存储根目录不存在" in r.detail for r in missing)
+
+    (tmp_path / "store").mkdir()
+    results = check_oss_object(cfg)
+    assert any(r.passed is True and "本地对象存储目录可读" in r.detail for r in results)
+    assert all(r.passed is not False for r in results)
+
+
+def test_oss_object_invalid_store():
+    """store 非法 → 单条失败并点名可选值。"""
+    results = check_oss_object(_oss_cfg(store="s3"))
+    assert len(results) == 1
+    assert results[0].passed is False
+    assert "store 取值非法" in results[0].detail
+
+
+def test_oss_object_missing_required_fields():
+    """store=oss 四项必填缺失 → 点名缺失字段，不回显已填值。"""
+    results = check_oss_object(_oss_cfg(access_key_secret=""))
+    failed = [r for r in results if r.passed is False]
+    assert len(failed) == 1
+    assert "access_key_secret" in failed[0].detail
+    assert "ak-test" not in failed[0].detail
+
+
+def test_oss_object_optional_dependency(monkeypatch):
+    """oss2 未安装 → 提示安装 extra；已安装 → 配置就绪且不连接。"""
+    monkeypatch.setitem(sys.modules, "oss2", None)
+    results = check_oss_object(_oss_cfg())
+    assert any(r.passed is False and "logbot-ai[oss]" in r.detail for r in results)
+
+    monkeypatch.setitem(sys.modules, "oss2", types.ModuleType("oss2"))
+    results = check_oss_object(_oss_cfg())
+    assert all(r.passed is not False for r in results)
+    assert any("配置就绪" in r.detail and "robot-logs" in r.detail for r in results)
+
+
+def test_oss_object_async_notes():
+    """async 模式 → 附带等待/轮询说明；无 trigger_url 时明确提示不会下发指令。"""
+    results = check_oss_object(_oss_cfg(fetch_mode="async"))
+    notes = [r for r in results if "异步回传" in r.name]
+    assert len(notes) == 1
+    assert "60 秒" in notes[0].detail and "3 秒" in notes[0].detail
+    assert "未配置 trigger_url" in notes[0].detail
+
+    results = check_oss_object(
+        _oss_cfg(fetch_mode="async", trigger_url="https://iot.example.com/upload")
+    )
+    notes = [r for r in results if "异步回传" in r.name]
+    assert "未配置 trigger_url" not in notes[0].detail
 
 
 # ---------- cli doctor 集成：退出码与 --offline ----------

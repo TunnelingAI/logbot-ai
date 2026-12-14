@@ -8,9 +8,11 @@ from pathlib import Path
 # 支持的 agent 后端类型（custom = 命令模板接入任意无头 CLI）
 SUPPORTED_BACKENDS = ("opencode", "claude", "codex", "gemini", "custom")
 
-# 支持的日志源类型（http / oss_object 规划中，后续版本提供）
-SUPPORTED_LOGSOURCE_TYPES = ("local_dir", "ssh_dir")
-PLANNED_LOGSOURCE_TYPES = ("http", "oss_object")
+# 支持的日志源类型（oss_object 支持 fetch_mode=async 的设备日志异步回传）
+SUPPORTED_LOGSOURCE_TYPES = ("local_dir", "ssh_dir", "http", "oss_object")
+PLANNED_LOGSOURCE_TYPES: tuple[str, ...] = ()
+# oss_object 的存储后端：oss = 阿里云 OSS 官方 SDK；local = 本地目录/ossfs 挂载
+SUPPORTED_STORE_TYPES = ("oss", "local")
 
 # logging 段默认轮转参数：单文件 10MB、保留 5 份
 DEFAULT_LOG_MAX_BYTES = 10 * 1024 * 1024
@@ -44,6 +46,8 @@ class FeishuConfig:
     enabled: bool = False
     app_id: str = ""
     app_secret: str = ""
+    allow_chats: tuple[str, ...] = ()  # 渠道级群白名单（chat_id）；空元组 = 不限制
+    allow_users: tuple[str, ...] = ()  # 渠道级用户白名单（open_id）；空元组 = 不限制
 
 
 @dataclass(frozen=True)
@@ -52,8 +56,12 @@ class WeComConfig:
     corp_id: str = ""
     secret: str = ""
     token: str = ""
-    aes_key: str = ""
+    agent_id: int = 0  # 应用 AgentId（发消息接口必填）
+    aes_key: str = ""  # 回调 EncodingAESKey（43 字符，解码后 32 字节）
     listen: str = "127.0.0.1:8080"  # 回调网关监听地址（需公网反代）
+    callback_path: str = "/wecom/callback"  # 回调 URL 路径
+    allow_chats: tuple[str, ...] = ()  # 渠道级群白名单（chat_id）；空 = 不限制
+    allow_users: tuple[str, ...] = ()  # 渠道级用户白名单（userid）；空 = 不限制
 
 
 @dataclass(frozen=True)
@@ -109,7 +117,7 @@ class LogSourceConfig:
     """单个日志源配置（logsource 列表项）；凭据经 ${VAR} 从 .env 注入。"""
 
     name: str = ""  # 来源名（证据行展示）；缺省用 type
-    type: str = ""  # local_dir | ssh_dir（http / oss_object 后续版本提供）
+    type: str = ""  # local_dir | ssh_dir | http | oss_object
     # —— local_dir ——
     path: str = ""  # 本地日志根目录（递归扫描）
     path_template: str = ""  # 标识 → 路径模板（{identifier} 占位，可含通配符）
@@ -123,7 +131,22 @@ class LogSourceConfig:
     key_file: str = ""  # 私钥路径（命令行 SSH 走密钥认证）
     remote_dir: str = ""  # 远端日志目录
     timeout: int = 30  # 单次拉取超时（秒）
-    fetch_mode: str = "sync"  # sync | async（async 为设备 OSS 回传预留）
+    fetch_mode: str = "sync"  # sync | async（async 仅 oss_object：设备 OSS 回传）
+    # —— http ——
+    url_template: str = ""  # 请求地址模板（{identifier} 占位）
+    method: str = "GET"  # GET | POST
+    headers: tuple[tuple[str, str], ...] = ()  # 请求头（值可含 ${VAR}）
+    response_format: str = "text"  # text | json
+    # —— oss_object ——
+    store: str = "oss"  # oss（阿里云 OSS SDK）| local（本地目录/ossfs 挂载）
+    bucket: str = ""  # 存储桶名（oss 必填）
+    endpoint: str = ""  # 服务 endpoint，如 https://oss-cn-hangzhou.aliyuncs.com
+    access_key_id: str = ""
+    access_key_secret: str = ""
+    trigger_url: str = ""  # 异步回传：下发上传指令的 webhook（{identifier} 占位，可选）
+    trigger_method: str = "POST"  # trigger_url 的请求方法
+    wait_timeout: int = 60  # 异步回传：等待对象落盘的最长秒数
+    poll_interval: int = 3  # 异步回传：轮询间隔秒数
 
 
 @dataclass(frozen=True)

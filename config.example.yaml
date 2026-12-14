@@ -38,22 +38,32 @@ channels:
     client_id: ${DD_CLIENT_ID}
     client_secret: ${DD_CLIENT_SECRET}
   feishu:
+    # 依赖可选 extra，启用前先安装：pip install 'logbot-ai[feishu]'
     enabled: false
     app_id: ${FS_APP_ID}
     app_secret: ${FS_APP_SECRET}
+    # allow_chats: [oc_xxx]    # 渠道级群白名单（chat_id）；空 = 不限制
+    # allow_users: [ou_xxx]    # 渠道级用户白名单（open_id）；空 = 不限制
   wecom:
+    # 依赖可选 extra，启用前先安装：pip install 'logbot-ai[wecom]'
+    # 接入方式为 HTTP 回调：把公网地址（反向代理终结 TLS）指向 listen 地址
     enabled: false
     corp_id: ${WX_CORP_ID}
     secret: ${WX_CORP_SECRET}
+    agent_id: ${WX_AGENT_ID}   # 应用 AgentId（发消息接口必填）
     token: ${WX_TOKEN}
     aes_key: ${WX_AES_KEY}
     listen: "127.0.0.1:8080"   # 回调网关监听地址（需公网反代）
+    callback_path: "/wecom/callback"
+    # allow_chats: [wr_xxx]    # 渠道级群白名单（chat_id）；空 = 不限制
+    # allow_users: [zhangsan]  # 渠道级用户白名单（userid）；空 = 不限制
 
 security:
   # 群/用户白名单：空列表 = 不限制（生产建议配置）
   allow_conversations: []
   allow_senders: []
-  # LLM 禁止修改文件（取证场景保持 true）
+  # 声明式约束：取证场景保持 true。实际约束来自 AGENTS.md/手册与运行账号权限，
+  # 并非进程级沙箱（硬隔离建议见 docs/security.md）
   deny_edit: true
 
 session:
@@ -74,8 +84,9 @@ logging:
   backup_count: 5          # 保留轮转份数
 
 logsource:
-  # 日志源列表：可配置多个，模型按提问要素选择拉取哪些
-  # 当前已支持 local_dir / ssh_dir（同步拉取）；http / oss_object 规划中
+  # 日志源列表：可配置多个；每条带检索标识的消息会对全部日志源逐源拉取，
+  # 证据块按来源汇总，单个来源失败不影响其他来源
+  # 当前已支持 local_dir / ssh_dir / http（同步拉取）/ oss_object（含设备日志异步回传）
   # 检索标识：设备 SN、traceId、订单号等，经 {identifier} 占位符映射到日志路径
 
   # 1) 本地目录（体验用）
@@ -101,19 +112,29 @@ logsource:
   #   timeout: 30                 # 单次拉取超时（秒）
   #   # password: ${SSH_PASSWORD} # 命令行 SSH 不使用，保留给后续 paramiko
 
-  # 3) HTTP 拉取（规划中，后续版本提供）
+  # 3) HTTP 接口拉取（内部日志查询 API、对象存储直链、日志平台原始文本接口）
   # - name: gateway
   #   type: http
-  #   base_url: https://logs.example.com
-  #   url_template: "/{date}/{hh}.log"
+  #   url_template: "http://log.internal/query?q={identifier}"  # {identifier} 为检索标识
+  #   method: GET                    # GET | POST
+  #   response_format: text          # text（整包按行切分）| json（数组或 {"lines": [...]}）
+  #   headers:                       # 请求头，值可写 ${VAR} 引用环境变量
+  #     Authorization: "Bearer ${LOG_TOKEN}"
+  #   timeout: 10                    # 单次请求超时（秒）
 
-  # 4) 对象存储（规划中；设备端日志，S3 兼容，含异步回传模式）
+  # 4) 对象存储（设备终端日志）：store=local 可零依赖体验，store=oss 走阿里云 OSS
   # - name: device-logs
   #   type: oss_object
-  #   endpoint: ${OSS_ENDPOINT}
-  #   bucket: ${OSS_BUCKET}
-  #   ak: ${OSS_AK}
-  #   sk: ${OSS_SK}
-  #   path_template: "logs/{sn}/{date}/{part}/{hh}*.log"
-  #   # 异步模式：设备日志需先下发上传指令、等待回传对象存储后再拉取
+  #   store: local                   # oss | local（本地目录，兼容 ossfs 挂载）
+  #   path: /mnt/oss/device-logs     # store=local 时的存储根目录
+  #   # store=oss 时改填：
+  #   # endpoint: ${OSS_ENDPOINT}
+  #   # bucket: ${OSS_BUCKET}
+  #   # access_key_id: ${OSS_KEY_ID}
+  #   # access_key_secret: ${OSS_KEY_SECRET}
+  #   path_template: "device-logs/{identifier}/*.log"  # 对象键模式（支持 glob 通配）
+  #   # 异步回传：下发上传指令 → 轮询等对象落盘 → 再检索（sync 则只检索已有对象）
   #   # fetch_mode: async
+  #   # trigger_url: "http://device-gateway/upload?sn={identifier}"  # 可选
+  #   # wait_timeout: 60             # 等待对象落盘最长秒数
+  #   # poll_interval: 3             # 轮询间隔秒数

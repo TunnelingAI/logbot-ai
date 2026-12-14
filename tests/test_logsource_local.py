@@ -156,13 +156,11 @@ def test_encoding_parameter(tmp_path):
 
 
 def test_factory_dispatch_and_unknown_type(tmp_path):
-    """工厂按 type 分发；未知/规划中 type 报错清晰；异步模式为接口位。"""
+    """工厂按 type 分发；未知 type 报错清晰；同步源不支持异步模式。"""
     cfg = LogSourceConfig(type="local_dir", path=str(tmp_path))
     assert isinstance(create_logsource(cfg), LogSource)
     assert isinstance(create_logsource(cfg), LocalDirLogSource)
     with pytest.raises(ConfigError, match="不支持的 logsource.type"):
         create_logsource(LogSourceConfig(type="kafka"))
-    with pytest.raises(ConfigError, match="规划中"):
-        create_logsource(LogSourceConfig(type="oss_object"))
-    with pytest.raises(NotImplementedError, match="异步模式"):
+    with pytest.raises(NotImplementedError, match="不支持异步模式"):
         asyncio.run(create_logsource(cfg).fetch_async("x"))
