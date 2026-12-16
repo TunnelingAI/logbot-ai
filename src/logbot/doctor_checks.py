@@ -30,7 +30,8 @@ from logbot.models import (
 NETWORK_TIMEOUT = 5
 
 # 钉钉开放平台「获取企业内部应用 accessToken」轻量接口（仅校验凭据有效性）
-DINGTALK_TOKEN_URL = "https://oapi.dingtalk.com/v1.0/oauth2/accessToken"
+# 注意：v1.0 OAuth 接口托管在 api.dingtalk.com；oapi.dingtalk.com 是旧版 openapi 域名，不路由 /v1.0/
+DINGTALK_TOKEN_URL = "https://api.dingtalk.com/v1.0/oauth2/accessToken"
 
 # 飞书开放平台「获取企业自建应用 tenant_access_token」轻量接口（仅校验凭据有效性）
 FEISHU_TOKEN_URL = "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal"
