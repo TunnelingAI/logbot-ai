@@ -1,7 +1,8 @@
-# 凭据（绝不提交）
+# 凭据与本机运行配置（绝不提交；模板见 config.example.yaml / .env.example）
 .env
 .env.*
 !.env.example
+config.yaml
 
 # 运行时产物
 *.db

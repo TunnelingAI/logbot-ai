@@ -25,6 +25,10 @@ logger = logging.getLogger(__name__)
 NPM_PACKAGE = "opencode-ai"
 NPM_EXE = "opencode.exe"
 
+# Windows CreateProcess 命令行总长上限 32767 字符；超过阈值改走 stdin
+# （opencode run 不带位置参数时从 stdin 读 prompt，与 .cmd shim 场景一致）
+STDIN_PROMPT_LIMIT = 8000
+
 
 def parse_events(stdout: str) -> tuple[str, str | None]:
     """解析 opencode run --format json 的 NDJSON 输出，返回 (回复文本, sessionID)。"""
@@ -88,6 +92,11 @@ class OpenCodeAgent(AgentBackend):
             # prompt 改走 stdin，避免含空格/引号的消息被 cmd 拆散
             cmd = ["cmd.exe", "/c", self.executable, *args]
             stdin_text: str | None = prompt
+        elif len(prompt) > STDIN_PROMPT_LIMIT:
+            # 证据块可能很大（200 行 DTO 日志可达 MB 级），超出 CreateProcess
+            # 32767 字符上限会导致 spawn 失败；超长 prompt 一律走 stdin
+            cmd = [self.executable, *args]
+            stdin_text = prompt
         else:
             cmd = [self.executable, *args, prompt]
             stdin_text = None

@@ -26,7 +26,13 @@
 - 项目骨架：包结构、CLI 占位入口、CI（ruff + pytest）
 - 配置模板（config.example.yaml / .env.example）
 - README 中英文版（含群内协同价值说明）
+- 时间窗解析增强：`时刻 + 左右/前后/上下/附近`（如 `13:58左右`）解析为该时刻前后 ±5 分钟，避免约略时刻回退全天导致证据过量
 
 ### Changed
 
 - 项目定名 logbot-ai（仓库名 / PyPI 发行名统一）；Python 包名与 CLI 命令保持 `logbot`（标识符不能含连字符）
+- 证据块渲染护栏：单行 2000 字符、累计 80K 字符、最多 200 行，触发时在块尾注明（不静默丢弃，也不再把超长 prompt 直接传入调用链路）
+
+### Fixed
+
+- opencode 适配器：prompt 超过 8000 字符时改走 stdin 传递，修复超长 prompt 超出 Windows 32K 命令行上限导致的子进程创建失败（此前误报为「未找到 opencode 命令」）

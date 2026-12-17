@@ -54,6 +54,13 @@ _REL_RANGE = re.compile(
 # 3) 相对日 + 时段词：「今天下午」（固定时段表，见 _PERIOD_RANGES）
 _REL_PERIOD = re.compile(rf"(?P<day>{_DAYS})(?P<period>上午|中午|下午|晚上)")
 
+# 3.5) 时刻 + 约略词：「13:58左右」「昨天 13:58 前后」→ 该时刻前后 ±5 分钟。
+#      可带相对日/时段词前缀；区间写法（含分隔符）优先级更高，已在上方命中。
+_MOMENT_AROUND = re.compile(
+    rf"(?P<day>{_DAYS})?\s*(?:上午|中午|下午|晚上)?\s*"
+    rf"(?P<h>\d{{1,2}}):(?P<m>\d{{2}})\s*(?:左右|前后|上下|附近)"
+)
+
 # 4) 相对日单独出现：「昨天」「前天」→ 该日全天（最后匹配，避免抢更精确的写法）
 _REL_DAY = re.compile(rf"(?P<day>{_DAYS})")
 
@@ -99,8 +106,9 @@ def extract_time_window(
     1. 绝对日期+钟点区间：「2026-12-11 10:00~11:00」「2026-12-11 10:00-11:30:00」；
     2. 相对日（+时段词）+钟点区间：「昨天 09:00-12:00」「今天下午 14:00-15:00」
        （相对日按 Asia/Shanghai 本地时间解析，参考时刻由 now 或 _cn_now() 给出）；
-    3. 相对日+时段词：「今天下午」（下午=12:00-18:00；上午/中午/晚上同理）；
-    4. 相对日单独出现：「昨天」「前天」→ 该日 00:00–23:59:59（优先级最低）。
+    3. 时刻+约略词：「13:58左右」「昨天 13:58 前后」→ 该时刻前后 ±5 分钟；
+    4. 相对日+时段词：「今天下午」（下午=12:00-18:00；上午/中午/晚上同理）；
+    5. 相对日单独出现：「昨天」「前天」→ 该日 00:00–23:59:59（优先级最低）。
     非法取值（13 月、25 时、start > end 等）一律视为解析不出返回 None；
     上层对 None 的缺省策略是「当天 00:00–24:00」全天窗口。
     """
@@ -115,6 +123,13 @@ def extract_time_window(
         day = today - timedelta(days=_DAY_OFFSETS[m["day"]])
         start = _compose(day.year, day.month, day.day, m["h1"], m["m1"], m["s1"])
         end = _compose(day.year, day.month, day.day, m["h2"], m["m2"], m["s2"])
+        return _validated(start, end)
+    m = _MOMENT_AROUND.search(text or "")
+    if m:
+        # 时刻 ± 左右/前后/上下/附近 → 前后 ±5 分钟；可带相对日前缀（昨天 13:58 前后）
+        day = today - timedelta(days=_DAY_OFFSETS.get(m["day"], 0))
+        moment = _compose(day.year, day.month, day.day, m["h"], m["m"], None)
+        start, end = moment - timedelta(minutes=5), moment + timedelta(minutes=5)
         return _validated(start, end)
     m = _REL_PERIOD.search(text or "")
     if m:
