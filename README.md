@@ -9,6 +9,10 @@
 [![Python](https://img.shields.io/badge/Python-3.11+-green.svg)](pyproject.toml)
 [![CI](https://github.com/TunnelingAI/logbot-ai/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
 
+![群内排障取证演示](docs/assets/demo-public-case.gif)
+
+> 上图为演示动画：案例为虚构构造（人物、设备与日志数据均为演示用），交互流程与报告结构与真实行为一致。
+
 ## 解决什么问题
 
 排障最耗时的不是分析，是**取证**：
@@ -48,6 +52,14 @@
 - 🔌 **可插拔日志源，同步/异步双模式** — 本地目录 / SSH / HTTP 即时同步拉取；对象存储支持设备终端日志异步回传（下发上传指令 → 等待对象落盘 → 自动拉取分析），接口化扩展
 - 🛡️ **安全边界** — 凭据仅走环境变量、群/用户白名单、企微回调验签；模型行为受 AGENTS.md 与手册约束（硬隔离建议见安全文档）
 - 💻 **跨平台** — Windows / macOS / Linux（Docker、systemd 模板与 Windows 服务说明齐备）
+
+## 渠道状态
+
+| 渠道 | 接入方式 | 状态 |
+|---|---|---|
+| 钉钉 | Stream 模式，免公网 | ✅ 已实测，生产使用中 |
+| 飞书 | 长连接模式，免公网 | 已实现，待端到端实测 |
+| 企业微信 | 回调模式，需 HTTPS 域名 | 已实现，待端到端实测 |
 
 ## 快速开始（约 10 分钟）
 

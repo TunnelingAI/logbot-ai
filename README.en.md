@@ -9,6 +9,10 @@ and it fetches logs from multiple sources, cross-references them, and replies wi
 [![Python](https://img.shields.io/badge/Python-3.11+-green.svg)](pyproject.toml)
 [![CI](https://github.com/TunnelingAI/logbot-ai/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
 
+![Group-chat forensics demo](docs/assets/demo-public-case.gif)
+
+> The demo animation shows a fictional case (people, devices and log data are constructed for illustration); the interaction flow and report structure match the real behaviour.
+
 ## The problem it solves
 
 The most time-consuming part of troubleshooting is not analysis — it's **evidence gathering**:
@@ -48,6 +52,14 @@ Move evidence gathering into group chat, and three things happen naturally:
 - 🔌 **Pluggable log sources, sync & async** — local dir / SSH / HTTP fetched synchronously; object storage supports async device-terminal logs (dispatch upload command → wait for objects to land → auto-fetch), extensible via a simple interface
 - 🛡️ **Security boundaries** — credentials via environment variables only, group/user allow-lists, WeCom callback verification; model behaviour is constrained by AGENTS.md and playbooks (hard-isolation guidance in the security doc)
 - 💻 **Cross-platform** — Windows / macOS / Linux (Docker and systemd templates, Windows service guide)
+
+## Channel status
+
+| Channel | Mode | Status |
+|---|---|---|
+| DingTalk | Stream mode, no public exposure | ✅ Field-tested, in production use |
+| Feishu (Lark) | Long connection, no public exposure | Implemented, end-to-end test pending |
+| WeCom | Callback mode, needs HTTPS domain | Implemented, end-to-end test pending |
 
 ## Quick start (~10 minutes)
 
