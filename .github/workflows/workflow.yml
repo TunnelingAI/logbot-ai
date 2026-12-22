@@ -1,0 +1,27 @@
+name: Release
+
+# PyPI Trusted Publishing：
+# PyPI pending publisher 登记为 workflow.yml + Environment (Any)，
+# 文件名与登记精确一致即可发布；首推 v* tag 会以 logbot-ai 名义认领项目名。
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  pypi:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # OIDC 身份，PyPI 侧凭此放行，无任何密钥
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build sdist & wheel
+        run: |
+          pip install build twine
+          python -m build
+          twine check dist/*
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
